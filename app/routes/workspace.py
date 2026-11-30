@@ -63,7 +63,13 @@ def club_requests(response: Response, after: UUID | None = None,
         school_id = viewer.school_id
     query = select(Club.id, Club.name, Club.status, Club.description, Club.category).where(Club.school_id == school_id)
     if viewer.account_type == AccountType.STUDENT:
-        query = query.where(Club.created_by == viewer.id)
+        # A current or former representative already reaches the club through My memberships.
+        listed_membership = select(ClubMembership.id).where(
+            ClubMembership.club_id == Club.id, ClubMembership.account_id == viewer.id,
+            ClubMembership.role == ClubRole.STUDENT_REP,
+            ClubMembership.status.in_((MembershipStatus.ACTIVE, MembershipStatus.ENDED)),
+        ).exists()
+        query = query.where(Club.created_by == viewer.id, ~listed_membership)
     if after:
         query = query.where(Club.id > after)
     rows = db.execute(query.order_by(Club.id).limit(21)).mappings().all()

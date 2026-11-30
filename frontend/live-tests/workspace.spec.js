@@ -114,6 +114,7 @@ test("desktop and mobile controls retain focus, contrast, rounded edges and safe
     await page.goto("/app/clubs");
     await expect(page.getByRole("heading",{name:"Request a club"})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect(page.getByRole("link",{name:"View club",exact:true})).toHaveCount(1);
     const select=page.getByLabel("Teacher",{exact:true});
     const geometry=await select.evaluate(e=>({radius:parseFloat(getComputedStyle(e).borderTopLeftRadius),width:e.clientWidth,form:e.form.clientWidth}));
     expect(geometry.radius).toBe(10);
