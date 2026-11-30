@@ -27,7 +27,7 @@ class ActivityDraftCreate(BaseModel):
     title: CleanTitle
     activity_date: date
     description: str = Field(min_length=1, max_length=10000)
-    category: CleanCategory
+    category: CleanCategory | None = None
 
 
 class ActivityDraftResponse(BaseModel):
@@ -59,7 +59,7 @@ class PreviousActivityVersion(BaseModel):
     revision_number: int
     title: str
     description: str
-    category: str
+    category: str | None
     activity_date: date
     published_at: datetime | None
     superseded_at: datetime
@@ -100,5 +100,5 @@ class PublishedActivity(BaseModel):
     club_name: str
     title: str
     description: str
-    category: str
+    category: str | None
     activity_date: date

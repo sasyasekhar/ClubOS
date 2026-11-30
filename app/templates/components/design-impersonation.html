@@ -1,16 +1,7 @@
 {% from "components/ui.html" import panel, field, button, dialog, steps, skeleton, pagination %}
 {% call panel("Impersonation", "impersonation", "School administrator view · Cedar Grove School") %}
 {{ steps("impersonation-steps", ["Find account", "Add reason", "Review", "Active"]) }}
-<div id="account-search-stage" class="flow workflow-form" data-search-url="{{ request.url_for('design_account_search').path }}">
-  {{ field("account-search", "Search by name", "search", hint="Try Alex to find multiple eligible accounts.", max_length=100) }}
-  <p id="account-search-status" class="feedback" role="status"></p>
-  <div id="account-search-results" aria-busy="false">
-    {{ skeleton("search", "Searching eligible accounts", false, true) }}
-    <ul class="account-list" id="account-list"></ul>
-  </div>
-  <button type="button" class="button button--secondary" id="account-retry" hidden>Retry search</button>
-  <div id="account-pages" hidden>{{ pagination("account-pagination", "Eligible account pages") }}</div>
-</div>
+{% with search_url=request.url_for("design_account_search").path, search_hint="Try Alex to find multiple eligible accounts." %}{% include "components/account-search.html" %}{% endwith %}
 <form id="reason-form" class="workflow-form flow" method="post" novalidate hidden>
   <p>Selected account <strong id="selected-account"></strong></p>
   {{ field("impersonation-reason", "Reason", "textarea", required=true, hint="Your reason is included in the impersonation audit record.", max_length=500) }}

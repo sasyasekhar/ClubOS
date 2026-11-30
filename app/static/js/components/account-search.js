@@ -1,7 +1,7 @@
 import { apiFetch } from "../core/api.js";
 import { renderPagination, setFeedback } from "./feedback.js";
 
-export function mountAccountSearch(stage, onSelect) {
+export function mountAccountSearch(stage, onSelect, { fetchPage = apiFetch, adapt = (item) => item } = {}) {
   const input = stage.querySelector("input");
   const status = stage.querySelector("[role=status]");
   const results = stage.querySelector("[aria-busy]");
@@ -59,13 +59,13 @@ export function mountAccountSearch(stage, onSelect) {
     const timeout = setTimeout(() => request.abort(), 8000);
 
     try {
-      const response = await apiFetch(url, { signal: request.signal });
+      const response = await fetchPage(url, { signal: request.signal });
       if (!response.ok) throw new Error("Search unavailable");
       const data = await response.json();
       if (pending !== request) return;
       page = targetPage;
       next = data.next_cursor;
-      showAccounts(data.items);
+      showAccounts(data.items.map(adapt));
       setFeedback(status, data.items.length
         ? `${data.items.length} eligible ${data.items.length === 1 ? "account" : "accounts"} on this page.`
         : "No eligible accounts match that name. Try a different search.");

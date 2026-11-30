@@ -1,0 +1,29 @@
+{% extends "layouts/auth.html" %}
+{% from "components/ui.html" import field, button %}
+{% block title %}Register · ClubOS{% endblock %}
+{% block scripts %}<script type="module" src="/static/js/pages/public.js"></script>{% endblock %}
+{% block header_actions %}<a href="/signup" class="button button--secondary">Registration choices</a>{% endblock %}
+{% block content %}
+<section class="panel auth-panel flow">
+<h1>{{ "Register your school" if path == "school" else "Join your school" }}</h1>
+{% if not availability.values()|select|list %}<p class="notice notice--warning">Public registration is closed while school safeguards and legal documents are reviewed.</p>{% endif %}
+<form method="post" class="flow" id="register" data-path="{{ path }}" data-versions='{{ versions|tojson }}' data-available='{{ availability|tojson }}'>
+<div id="affiliation" class="flow">
+{% if path == "member" %}
+{% call field("account_type","School role","select",required=true) %}<option value="">Choose your role</option><option value="STUDENT">Student</option><option value="TEACHER">Teacher</option>{% endcall %}
+{{ field("school_code","School code", required=true, max_length=30) }}
+{% else %}{{ field("school_name","School name", required=true, max_length=200) }}{% endif %}
+<button class="button button--primary" type="button" id="continue">Continue</button>
+</div>
+<fieldset id="account-fields" class="flow" hidden disabled>
+<legend>Account details</legend>
+{{ field("full_name","Full name",required=true,autocomplete="name",max_length=150) }}
+{{ field("username","Username",required=true,autocomplete="username",max_length=80) }}
+{{ field("email","Email","email",required=true,autocomplete="email") }}
+{{ field("password","Password","password",required=true,hint="Use at least 12 characters.",autocomplete="new-password",max_length=128) }}
+<label class="choice"><input id="terms" type="checkbox" required> I accept the Terms of Service.</label>
+<p><a class="text-link" href="/legal/terms" target="_blank" rel="noopener">Terms of Service</a> · <a class="text-link" href="/legal/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
+{% if path == "school" %}<label class="choice"><input id="school-terms" type="checkbox" required> I accept the school terms on behalf of my school.</label><a class="text-link" href="/legal/school-terms" target="_blank" rel="noopener">School terms</a>{% endif %}
+<div class="actions"><button type="button" id="back" class="button button--secondary">Back</button>{{ button("Register", type="submit") }}</div>
+</fieldset></form><p id="public-status" class="feedback" role="status"></p>
+</section>{% endblock %}

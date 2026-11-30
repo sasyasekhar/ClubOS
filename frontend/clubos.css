@@ -273,3 +273,58 @@
 @layer components {
   .button[aria-disabled=true] { opacity: .65; }
 }
+
+@layer components {
+  .live-workspace { --rail-width: 15rem; grid-template-columns: var(--rail-width) minmax(0,1fr); }
+  .live-workspace.compact { --rail-width: 5rem; }
+  .live-workspace.compact .rail-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .live-workspace.compact .sidebar-nav a { justify-content:center; }
+  .rail-head { display:flex; align-items:center; justify-content:space-between; gap:.5rem; }
+  .live-workspace.compact .rail-head { justify-content:center; }
+  .live-workspace .workspace-header { justify-content:flex-end; }
+  .mobile-destinations { display:none; }
+  .field select { border-radius:var(--radius-panel); background-color:var(--color-surface); accent-color:var(--color-primary); }
+  select option:checked { background:var(--color-selection); color:var(--color-primary-strong); }
+  .live-content { display:grid; align-content:start; gap:1.25rem; }
+  .live-content .panel { display:grid; align-content:start; gap:1rem; }
+  .live-content form { max-width:40rem; }
+  .record-list { display:grid; gap:0; }
+  .record { display:grid; gap:.35rem; padding-block:.875rem; overflow-wrap:anywhere; }
+  .record + .record { border-top:1px solid var(--color-border); }
+  .record p { white-space:pre-line; }
+  .record a,.text-link { text-decoration:underline; display:inline-flex; min-height:44px; align-items:center; width:fit-content; }
+  .public-footer { display:flex; flex-wrap:wrap; gap:1.5rem; padding:1rem 0; border-top:1px solid var(--color-border); }
+  .public-footer a { display:inline-flex; align-items:center; min-height:44px; text-decoration:underline; }
+  .legal-copy { max-width:44rem; margin:2rem auto; white-space:pre-line; }
+  .live-banner { border-bottom:1px solid var(--color-control); padding:1rem; background:var(--color-warning-surface); }
+  @media (max-width:63.99rem) {
+    .workspace.live-workspace { grid-template-columns:minmax(0,1fr); padding-bottom:calc(5.5rem + env(safe-area-inset-bottom)); }
+    .mobile-destinations { position:fixed; z-index:3; inset:auto 0 0; padding:.375rem .5rem calc(.375rem + env(safe-area-inset-bottom)); display:flex; align-items:end; justify-content:space-around; background:var(--color-surface); border-top:1px solid var(--color-border); }
+    .mobile-destinations > a,.mobile-destinations > button { display:grid; justify-items:center; gap:.15rem; min-width:44px; min-height:48px; padding:.25rem; border-radius:var(--radius-panel); font-size:.8125rem; font-weight:700; }
+    .mobile-destinations :is([aria-current],.contains-current) { color:var(--color-primary-strong); background:var(--color-selection); }
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    .live-workspace { transition:grid-template-columns 200ms ease; }
+    .sidebar-nav a,.mobile-destinations a,.button { transition:background-color 160ms,border-color 160ms; }
+    dialog[open],.popover,.live-content,.mobile-destinations { animation:clubos-enter 180ms ease-out; }
+    .skeleton-content { animation:clubos-pulse 1.8s ease-in-out infinite alternate; }
+    @supports (transition-behavior:allow-discrete) {
+      dialog { transition:opacity 160ms,display 160ms allow-discrete,overlay 160ms allow-discrete; }
+      dialog:not([open]) { opacity:0; pointer-events:none; }
+      .disclosure::details-content { transition:opacity 160ms,content-visibility 160ms allow-discrete; }
+      .disclosure:not([open])::details-content { opacity:0; }
+    }
+  }
+  @keyframes clubos-enter { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:none; } }
+  @keyframes clubos-pulse { from { opacity:.55; } to { opacity:1; } }
+}
+@layer components {
+  .field select {
+    appearance:none; padding-inline-end:2.5rem;
+    background-image:url("../icons/select-chevron.svg"); background-repeat:no-repeat;
+    background-position:right .75rem center; background-size:1.125rem;
+  }
+  @media (forced-colors:active) {
+    .field select { appearance:auto; background-image:none; }
+  }
+}

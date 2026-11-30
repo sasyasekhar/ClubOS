@@ -70,7 +70,6 @@ def _publications(school_id: UUID) -> Select:
             # The public view requires retained, complete revision content.
             ActivityRevision.title.is_not(None),
             ActivityRevision.description.is_not(None),
-            ActivityRevision.category.is_not(None),
             ActivityRevision.activity_date.is_not(None),
         )
         .order_by(ActivityRevision.activity_date.desc(), ActivityRevision.id.desc())

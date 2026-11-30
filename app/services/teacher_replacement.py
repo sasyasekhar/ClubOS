@@ -239,3 +239,21 @@ def _request_teacher_invitation(
     except Exception:
         db.rollback()
         raise
+
+
+def available_invitation_action(db: Session, student: Account, club: Club) -> str | None:
+    """Use the same representative and invitation history rules as the write operations."""
+    if club.status not in (ClubStatus.ACTIVE, ClubStatus.PENDING):
+        return None
+    for initial, endpoint in ((True, "select-teacher"), (False, "replace-teacher")):
+        if initial and club.status != ClubStatus.PENDING:
+            continue
+        try:
+            _authorize_selection(db, student, club, initial=initial)
+            _check_invitation_history(db, club.id, initial=initial)
+        except ClubRequestError as exc:
+            if exc.status_code not in (403, 404, 409):
+                raise
+        else:
+            return endpoint
+    return None

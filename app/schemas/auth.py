@@ -5,7 +5,14 @@ from typing import Literal
 from app.models.enums import AccountType
 
 
+class TermsAcceptance(BaseModel):
+    terms_accepted: bool
+    school_terms_accepted: bool = False
+    versions: dict[str, str]
+
+
 class SchoolRegistration(BaseModel):
+    acceptance: TermsAcceptance | None = None
     school_name: str = Field(min_length=2, max_length=200)
     admin_full_name: str = Field(min_length=2, max_length=150)
     username: str = Field(min_length=3, max_length=80)
@@ -21,6 +28,7 @@ class SchoolRegistrationResponse(BaseModel):
     admin_account_id: UUID
 
 class MemberRegistration(BaseModel):
+    acceptance: TermsAcceptance | None = None
     school_code: str = Field(min_length=4, max_length=30)
     full_name: str = Field(min_length=2, max_length=150)
     username: str = Field(min_length=3, max_length=80)

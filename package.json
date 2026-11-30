@@ -5,7 +5,8 @@
   "engines": { "node": ">=24 <25" },
   "scripts": {
     "build": "tailwindcss -i frontend/clubos.css -o app/static/css/clubos.css --minify",
-    "test:frontend": "playwright test"
+    "test:frontend": "playwright test",
+    "test:live": "playwright test --config playwright.live.config.js"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

@@ -3,22 +3,30 @@ import { apiFetch } from "./core/api.js";
 const KEY = "clubos_tab_key";
 
 export async function signIn(identifier, password) {
-  const response = await apiFetch("/auth/login", {
+  const response = await publicAuthFetch("/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ identifier, password })
   });
 
-  if (!response.ok) throw new Error("Login failed");
+  if (!response.ok) throw Object.assign(new Error("Login failed"), { status: response.status });
 
   const data = await response.json();
   sessionStorage.setItem(KEY, data.tab_key);
   return data.account;
 }
 
+// Send an existing tab binding on public auth operations so the backend can enforce impersonation restrictions.
+export function publicAuthFetch(url, options) {
+  const headers = new Headers(options.headers);
+  const key = sessionStorage.getItem(KEY);
+  if (key) headers.set("X-ClubOS-Tab", key);
+  return apiFetch(url, { signal: AbortSignal.timeout(15000), ...options, headers });
+}
+
 export async function authFetch(url, options = {}) {
   const key = sessionStorage.getItem(KEY);
-  if (!key) throw new Error("Login required");
+  if (!key) throw Object.assign(new Error("Login required"), { status: 401 });
 
   const headers = new Headers(options.headers);
   headers.set("X-ClubOS-Tab", key);
@@ -27,19 +35,18 @@ export async function authFetch(url, options = {}) {
 
   if (response.status === 401) {
     sessionStorage.removeItem(KEY);
+    window.dispatchEvent(new Event("clubos-session-expired"));
   }
 
   return response;
 }
 
 export async function signOut() {
-  try {
-    if (sessionStorage.getItem(KEY)) {
-      await authFetch("/auth/logout", { method: "POST" });
-    }
-  } finally {
-    sessionStorage.removeItem(KEY);
+  if (sessionStorage.getItem(KEY)) {
+    const response = await authFetch("/auth/logout", { method: "POST" });
+    if (!response.ok && response.status !== 401) throw new Error("Sign out could not be confirmed.");
   }
+  sessionStorage.removeItem(KEY);
 }
 
 // Renew only while the user is actually interacting.

@@ -1,5 +1,6 @@
 
 from sqlalchemy import select
+from app.services.registration_terms import record_acceptance
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,7 +15,7 @@ class SchoolNotAvailable(Exception):
     pass
 
 
-def register_member(db: Session, data: MemberRegistration):
+def register_member(db: Session, data: MemberRegistration, *, documents=None):
     school_code = data.school_code.strip().upper()
 
     school = db.scalar(
@@ -46,6 +47,7 @@ def register_member(db: Session, data: MemberRegistration):
             "account_type": account.account_type,
         }
 
+        record_acceptance(db, account, documents, school=False)
         db.commit()
         return result
 

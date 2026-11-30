@@ -109,6 +109,20 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: clubos_user
+          POSTGRES_PASSWORD: ci_browser_fixture
+          POSTGRES_DB: clubos_browser_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DB_HOST: 127.0.0.1
+      DB_NAME: clubos_browser_test
+      DB_USER: clubos_user
+      DB_PASSWORD: ci_browser_fixture
 
     steps:
       - name: Checkout repository
@@ -141,3 +155,9 @@ jobs:
 
       - name: Run frontend tests
         run: npm run test:frontend
+
+
+      - name: Exercise live browser workflows
+        run: |
+          alembic upgrade head
+          npm run test:live

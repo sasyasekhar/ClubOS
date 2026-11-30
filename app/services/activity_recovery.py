@@ -43,7 +43,7 @@ def _retained_content(source: ActivityRevision, now: datetime) -> dict:
     if now >= recovery_deadline(source.superseded_at):
         raise ActivityError(410, {"code": "ACTIVITY_RECOVERY_EXPIRED", "message": "The recovery period has ended."})
     content = {field: getattr(source, field) for field in CONTENT_FIELDS}
-    if source.content_purged_at is not None or any(value is None for value in content.values()):
+    if source.content_purged_at is not None or any(content[field] is None for field in ("title", "description", "activity_date")):
         raise ActivityError(410, {"code": "ACTIVITY_PREVIOUS_VERSION_UNAVAILABLE", "message": "Previous content is unavailable."})
     return content
 

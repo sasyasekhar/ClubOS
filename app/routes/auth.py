@@ -24,6 +24,7 @@ from app.services.member_registration import (
     SchoolNotAvailable,
 )
 
+from app.services.registration_terms import require_acceptance
 from app.config.settings import settings
 from app.models.school import School
 from app.schemas.auth import LoginRequest, LoginResponse, AccountResponse
@@ -90,7 +91,7 @@ def create_school(
     db: Session = Depends(get_db),
 ):
     try:
-        return register_school(db, payload)
+        return register_school(db, payload, documents=require_acceptance("school", payload.acceptance))
     except RegistrationConflict:
         raise HTTPException(
             status_code=409,
@@ -108,7 +109,7 @@ def create_member(
     db: Session = Depends(get_db),
 ):
     try:
-        return register_member(db, payload)
+        return register_member(db, payload, documents=require_acceptance(payload.account_type.value.lower(), payload.acceptance))
 
     except SchoolNotAvailable:
         raise HTTPException(

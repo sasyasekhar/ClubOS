@@ -1,0 +1,55 @@
+"""HTML entry points. Private data is fetched with both existing session bindings."""
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.templating import Jinja2Templates
+
+from app.services.registration_terms import APPROVED_DOCUMENTS, applicable_documents, registration_available
+
+router = APIRouter(include_in_schema=False)
+templates = Jinja2Templates(directory="app/templates")
+HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
+}
+PAGES = {
+    "overview": "Overview", "clubs": "Clubs", "club": "Club details", "activities": "Activities",
+    "revision": "Activity revision", "published": "Published activities", "invitations": "Teacher invitations",
+    "applications": "Representative applications", "history": "Academic year history", "years": "Academic years",
+    "notifications": "Notifications", "impersonation": "Impersonation",
+}
+LEGAL = {"terms": "Terms of Service", "privacy": "Privacy Policy", "school-terms": "School terms"}
+
+
+def render(request, template, **context):
+    return templates.TemplateResponse(request, template, context, headers=HEADERS)
+
+
+@router.get("/")
+@router.get("/login")
+@router.get("/signup")
+def public(request: Request):
+    page = request.url.path.strip("/") or "home"
+    return render(request, "pages/public.html", page=page, return_url="/")
+
+
+@router.get("/signup/{path}")
+def registration(request: Request, path: str):
+    if path not in ("member", "school"):
+        raise HTTPException(404)
+    return render(request, "pages/register.html", path=path, return_url="/",
+                  availability={role: registration_available(role) for role in ("student", "teacher", "school")},
+                  versions={k: APPROVED_DOCUMENTS[k].version for k in applicable_documents(path) if k in APPROVED_DOCUMENTS})
+
+
+@router.get("/legal/{name}")
+def legal(request: Request, name: str):
+    if name not in LEGAL:
+        raise HTTPException(404)
+    return render(request, "pages/legal.html", name=name, title=LEGAL[name], document=APPROVED_DOCUMENTS.get(name))
+
+
+@router.get("/app")
+@router.get("/app/{page}")
+def workspace(request: Request, page: str = "overview"):
+    if page not in PAGES:
+        raise HTTPException(404)
+    return render(request, "pages/workspace.html", page=page, title=PAGES[page])

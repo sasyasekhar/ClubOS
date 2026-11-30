@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config.settings import settings
 from app.routes import (
     academic_year_history, academic_years, activities, auth, closure_alerts, clubs, dashboard, design, impersonation, publications,
-    representative_applications,
+    representative_applications, pages, workspace,
 )
 from app.security.requests import RequestSecurityMiddleware
 from app.services.storage import get_attachment_storage
@@ -78,3 +78,6 @@ app.include_router(activities.router)
 app.include_router(publications.router)
 
 app.include_router(design.router)
+
+app.include_router(pages.router)
+app.include_router(workspace.router)

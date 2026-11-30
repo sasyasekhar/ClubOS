@@ -1,0 +1,192 @@
+import { manageYear } from "./year-management.js";
+import { authFetch, signOut } from "../session.js";
+import { mountAccountSearch } from "../components/account-search.js";
+import { action, button, byId, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
+import { applicationsPage, clubPage, clubsPage, identifier, invitationsPage, publication, revisionPage, revisionRow, teacherPicker, withCursor } from "./workspace-records.js";
+
+const root = document.querySelector(".live-workspace");
+const page = root.dataset.page;
+const contexts = {
+  overview:["Overview","grid"], clubs:["Clubs","school"], activities:["Activities","review"],
+  published:["Published activities","forms"], applications:["Applications","users"], invitations:["Invitations","inbox"],
+  history:["Year history","layers"], notifications:["Notifications","bell"], years:["Academic years","calendar"],
+  impersonation:["Impersonation","users"],
+};
+function destinations(ctx) {
+  if(ctx.role==="PLATFORM_OWNER") return ["overview"];
+  if(ctx.state) return ["overview","clubs","activities","published"];
+  const items = {
+    SCHOOL_ADMIN:["overview","clubs","published","applications","years","history","notifications","impersonation"],
+    TEACHER:["overview","activities","clubs","published","invitations","history","notifications"],
+    STUDENT:["overview","activities","clubs","published","applications","history"],
+  };
+  return items[ctx.role] || ["overview"];
+}
+function navLink(key) {
+  const [label,icon]=contexts[key];
+  const a=link(null,pageURL(key),"");
+  a.title=label; a.setAttribute("aria-label",label);
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("class","icon"); svg.setAttribute("aria-hidden","true"); svg.setAttribute("width","20");svg.setAttribute("height","20");
+  const use=document.createElementNS(svg.namespaceURI,"use");use.setAttribute("href","/static/icons/ui.svg#"+icon);svg.append(use);
+  a.append(svg,element("span",label,"rail-label"));
+  if(key===({revision:"activities",club:"clubs"}[page] || page)) a.setAttribute("aria-current","page");
+  return a;
+}
+function navigation(ctx) {
+  const items=destinations(ctx);
+  const mobile=document.querySelector(".mobile-destinations"), more=byId("more-links");
+  byId("desktop-destinations").replaceChildren(...items.map(navLink));
+  mobile.replaceChildren(...items.slice(0,3).map(navLink));
+  more.replaceChildren(...items.slice(3).map(navLink));
+  if(items.length>3) {
+    const trigger=element("button","More","button button--secondary");
+    trigger.dataset.openDialog="more-destinations"; trigger.setAttribute("aria-haspopup","dialog");
+    if (more.querySelector("[aria-current]")) trigger.classList.add("contains-current");
+    mobile.append(trigger);
+  }
+  mobile.hidden=false;
+  const toggle=byId("rail-toggle");
+  function compact(enabled) {
+    root.classList.toggle("compact",enabled);
+    toggle.setAttribute("aria-expanded",String(!enabled));
+    toggle.setAttribute("aria-label",enabled?"Expand sidebar":"Collapse sidebar");
+    toggle.title=toggle.getAttribute("aria-label");
+  }
+  try { compact(localStorage.getItem("clubos_compact_navigation")==="1"); } catch { compact(false); }
+  toggle.onclick=()=>{
+    compact(!root.classList.contains("compact"));
+    try { localStorage.setItem("clubos_compact_navigation",root.classList.contains("compact")?"1":"0"); } catch { /* optional preference */ }
+  };
+}
+function identity(ctx) {
+  const profile=byId("identity");profile.hidden=false;
+  const details=profile.querySelector(".profile-details");
+  details.replaceChildren(element("strong",ctx.name),element("p",readable(ctx.actualRole)));
+  if(ctx.school) details.append(element("p",ctx.school));
+  profile.querySelector(".avatar").textContent=ctx.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join("");
+  profile.querySelector(".profile-summary").textContent=ctx.name;
+  document.querySelector("[data-school]").textContent=ctx.school || "ClubOS";
+  if(ctx.year) { byId("current-year").hidden=false; byId("current-year").textContent=ctx.year.name; }
+  profile.querySelector("[data-sign-out]").onclick=async event=>{
+    const trigger=event.currentTarget;trigger.disabled=true;
+    try { await signOut(); location.replace("/login"); }
+    catch { byId("page-status").textContent="Sign out could not be confirmed. Try again."; trigger.disabled=false; }
+  };
+}
+function banner(ctx) {
+  if(!ctx.state) return;
+  byId("live-banner").hidden=false;
+  byId("represented").textContent=`Representing ${ctx.state.represented_name} · ${readable(ctx.role)}`;
+  const deadline=performance.now()+Math.max(0,Date.parse(ctx.state.expires_at)-Date.parse(ctx.server_time));
+  function tick() {
+    const remaining=Math.max(0,Math.ceil((deadline-performance.now())/1000));
+    byId("remaining").textContent=Math.floor(remaining/60)+":"+String(remaining%60).padStart(2,"0")+" remaining";
+    if(!remaining) location.replace("/app");
+  }
+  tick(); setInterval(tick,1000);
+  byId("end-session").onclick=async event=>{
+    const trigger=event.currentTarget;trigger.disabled=true;
+    try {
+      await request("/admin/impersonation/end",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({impersonation_session_id:ctx.state.impersonation_session_id})});
+      location.replace("/app");
+    } catch(error) { byId("page-status").textContent=message(error)+" Refresh to check impersonation status."; trigger.disabled=false; }
+  };
+}
+function impersonationPage() {
+  const search=section("Find an account");
+  search.append(byId("search-template").content.cloneNode(true));
+  const reason=section("Reason for impersonation");reason.hidden=true;
+  const form=formFor(reason,"Impersonation reason");
+  const description=element("p"); form.append(description);
+  const input=field(form,"reason","Reason (required)","textarea",{max:500});
+  let selected;
+  mountAccountSearch(byId("account-search-stage"),account=>{
+    selected=account;
+    description.textContent=account.name+" · "+account.role+" · "+account.username;
+    search.hidden=true; reason.hidden=false; input.focus();
+  },{fetchPage:authFetch, adapt:a=>({name:a.full_name,username:a.account_id,role:a.role,id:a.account_id})});
+  form.append(button("Change account",()=>{reason.hidden=true;search.hidden=false;byId("account-search").focus();}));
+  action(form,"Start impersonation",({reason})=>({
+    url:"/admin/impersonation/start",body:{target_account_id:selected.id,reason:reason.trim()},replay:true,
+    confirm:`Represent ${selected.name} (${selected.role}, ${selected.id}) for up to 15 minutes? Reason: ${reason}. Actions are attributed to you. ${selected.role==="TEACHER"?"Only authorized teacher reviews may be performed.":"Student access is read-only."}`,next:()=>"/app",
+  }));
+}
+async function memberOverview(ctx) {
+  const data=await request(withCursor(withCursor(ctx.prefix+"/dashboard","activities_after","activities_after"),"history_after","history_after"));
+  paged(section(ctx.role==="STUDENT"?"My activity revisions":"Awaiting my review"), data.activity_revisions || data.pending_reviews, revisionRow,"activities_after");
+  if(ctx.role==="TEACHER") paged(section("My review history"),data.review_history,(p,r)=>record(p,readable(r.decision),r.comments).append(link("View reviewed revision",pageURL("revision",{club:r.club_id,activity:r.activity_id,revision:r.revision_id}))),"history_after");
+  if(page==="overview" && ctx.closure_teacher && ctx.year && !ctx.state) {
+    const url="/academic-years/"+ctx.year.id+"/closure-request";
+    const parent=section("Academic year closure");
+    if(ctx.closure_requested) parent.append(element("p","Closure has been requested."));
+    else action(formFor(parent,"Request closure"),"Request closure",()=>({url,replay:true,
+      confirm:"Start the completion window for "+ctx.year.name+"?"}));
+  }
+  if(page==="overview") paged(section("Recent publications"),data.published_activities,publication);
+}
+async function yearsPage() {
+  if(query.has("year")) return manageYear();
+  const years=await request("/academic-years");
+  paged(section("School academic years"),years,(p,y)=>{
+    const row=record(p,y.name,[y.start_date,y.end_date,readable(y.status)].join(" · "));
+    row.append(link("Manage year",pageURL("years",{year:y.id})));
+  });
+  const existing=await request("/academic-years/closure-teacher");
+  const designate=section("Closure teacher");
+  if(existing.teacher_account_id) designate.append(element("p","Designated account · "+existing.teacher_account_id));
+  const designation=formFor(designate,"Designate closure teacher");
+  const teacher=teacherPicker(designation);
+  action(designation,"Designate teacher",values=>({url:"/academic-years/closure-teacher",method:"PUT",body:{teacher_account_id:values.teacher_account_id},
+    confirm:"Designate "+teacher.selectedOptions[0].text+" to request academic year closure?"}));
+  const form=formFor(section("Create academic year"),"New academic year");
+  field(form,"name","Year name","text",{max:50});field(form,"start_date","Start date","date");field(form,"end_date","End date","date");
+  action(form,"Create academic year",data=>({url:"/academic-years",body:data,confirm:"Create "+data.name+" from "+data.start_date+" through "+data.end_date+"?",replay:true}));
+}
+async function render(ctx) {
+  const allowed=destinations(ctx);
+  if(!allowed.includes(({revision:"activities",club:"clubs"}[page] || page))) throw Object.assign(new Error(),{status:403});
+  switch(page) {
+    case "overview":
+      if(ctx.role==="PLATFORM_OWNER") { section("Platform account").append(element("p","Your platform account is signed in."));return; }
+      if(ctx.role==="SCHOOL_ADMIN") {
+        section(ctx.school || "School administration").append(element("p","Review school clubs, manage academic years and browse published activities."));
+        return;
+      }
+      return memberOverview(ctx);
+    case "activities": return memberOverview(ctx);
+    case "club": return clubPage(ctx);
+    case "clubs": return clubsPage(ctx);
+    case "revision": return revisionPage(ctx);
+    case "applications": return applicationsPage(ctx);
+    case "invitations": return invitationsPage();
+    case "published": return paged(section("Current publications"),await request(ctx.state?ctx.prefix+"/published-activities?limit=50":"/activities/published?limit=50"),publication);
+    case "years": return yearsPage();
+    case "history":
+      if(query.has("year")) return paged(section("Historical publications"),await request(withCursor("/academic-years/"+identifier("year")+"/published-activities")),publication);
+      return paged(section("Past academic years"),await request(withCursor("/academic-years/history")),(p,y)=>record(p,y.name,readable(y.status)).append(link("Browse activities",pageURL("history",{year:y.id}))));
+    case "impersonation": return impersonationPage();
+    case "notifications":
+      if(!ctx.year) { section("Pending review alerts").append(element("p","There is no active academic year.")); return; }
+      return paged(section("Pending review alerts"),await request(withCursor("/academic-years/"+ctx.year.id+"/pending-review-alerts")),(p,r)=>record(p,r.club_name,r.message+" · "+new Date(r.completion_deadline_at).toLocaleString()));
+  }
+}
+function expired() { location.replace("/login?expired=1"); }
+window.addEventListener("clubos-session-expired",expired);
+window.addEventListener("pageshow",event=>{if(event.persisted) location.reload();});
+async function start() {
+  const content=byId("page-body"),status=byId("page-status"),loading=byId("loading");
+  content.replaceChildren();status.textContent="";loading.hidden=false;
+  try {
+    const data=await request("/workspace/context");
+    const state=data.impersonation?.active ? data.impersonation : null;
+    const ctx={...data,actualRole:data.role,role:state?.represented_role || data.role,state,prefix:state?"/admin/impersonation":""};
+    navigation(ctx); identity(ctx); banner(ctx); await render(ctx);
+  } catch(error) {
+    if(error.status===401) { expired(); return; }
+    content.replaceChildren();status.textContent=message(error);
+    if(![403,404].includes(error.status)) content.append(button("Retry loading",()=>location.reload()));
+  } finally {loading.hidden=true;}
+}
+start();

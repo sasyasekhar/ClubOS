@@ -1,0 +1,23 @@
+{% extends "layouts/base.html" %}
+{% from "components/ui.html" import icon, skeleton, dialog, profile_menu %}
+{% block title %}{{ title }} · ClubOS{% endblock %}
+{% block scripts %}<script type="module" src="/static/js/pages/workspace.js"></script>{% endblock %}
+{% block shell %}
+<div class="workspace live-workspace" data-page="{{ page }}">
+<aside class="side-rail" aria-label="School workspace"><div class="rail-head">
+<span class="wordmark rail-label">ClubOS</span><button type="button" id="rail-toggle" class="button icon-button" aria-expanded="true" aria-controls="desktop-destinations" aria-label="Collapse sidebar">{{ icon("menu") }}</button></div>
+<p class="school-label rail-label" data-school></p><nav class="sidebar-nav" id="desktop-destinations" aria-label="Workspace"></nav></aside>
+<div class="workspace-main"><header class="workspace-header">
+<span class="academic-year" id="current-year" hidden></span>
+<div class="header-actions" id="identity" hidden>{{ profile_menu({"name":"","initials":"","role":""}, (), true) }}</div>
+</header><section class="live-banner" id="live-banner" aria-label="Active impersonation" hidden>
+<div class="actions"><strong id="represented"></strong><span id="remaining" role="timer"></span><button type="button" id="end-session" class="button button--secondary">End impersonation</button></div></section>
+<main class="workspace-content live-content" id="main-content" tabindex="-1"><h1>{{ title }}</h1>
+<div id="loading">{{ skeleton("activity", "Loading workspace") }}</div>
+<p id="page-status" role="status" class="feedback"></p><div id="page-body" class="flow"></div>
+<noscript>Enable JavaScript to use your tab’s secure session.</noscript></main></div></div>
+<nav class="mobile-destinations" aria-label="Mobile workspace" hidden></nav>
+{% call dialog("more-destinations","More destinations",cancel="Close") %}<nav class="sidebar-nav" id="more-links" aria-label="More destinations"></nav>{% endcall %}
+{% if page == "impersonation" %}<template id="search-template">{% with search_url="/admin/impersonation/eligible-accounts", search_hint="Find a student or teacher at your school." %}{% include "components/account-search.html" %}{% endwith %}</template>{% endif %}
+{% call dialog("confirm-operation","Confirm action","Confirm") %}<p id="confirmation-copy"></p>{% endcall %}
+{% endblock %}

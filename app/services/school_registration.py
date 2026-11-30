@@ -2,6 +2,7 @@
 import secrets
 import string
 
+from app.services.registration_terms import record_acceptance
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -26,7 +27,7 @@ def generate_school_code() -> str:
     )
 
 
-def register_school(db: Session, data: SchoolRegistration):
+def register_school(db: Session, data: SchoolRegistration, *, documents=None):
     try:
         school = School(
             name=data.school_name.strip(),
@@ -59,6 +60,7 @@ def register_school(db: Session, data: SchoolRegistration):
             "admin_account_id": account.id,
         }
 
+        record_acceptance(db, account, documents, school=True)
         db.commit()
         return result
 

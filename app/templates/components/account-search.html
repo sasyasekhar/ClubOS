@@ -1,0 +1,11 @@
+{% from "components/ui.html" import field, skeleton, pagination %}
+<div id="account-search-stage" class="flow workflow-form" data-search-url="{{ search_url }}">
+  {{ field("account-search", "Search by name", "search", hint=search_hint, max_length=100) }}
+  <p id="account-search-status" class="feedback" role="status"></p>
+  <div id="account-search-results" aria-busy="false">
+    {{ skeleton("search", "Searching eligible accounts", false, true) }}
+    <ul class="account-list" id="account-list"></ul>
+  </div>
+  <button type="button" class="button button--secondary" id="account-retry" hidden>Retry search</button>
+  <div id="account-pages" hidden>{{ pagination("account-pagination", "Eligible account pages") }}</div>
+</div>

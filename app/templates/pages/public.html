@@ -1,0 +1,26 @@
+{% extends "layouts/auth.html" %}
+{% from "components/ui.html" import field, button %}
+{% block title %}{{ {"home":"School clubs and activities","login":"Log in","signup":"Sign up"}[page] }} · ClubOS{% endblock %}
+{% block scripts %}<script type="module" src="/static/js/pages/public.js"></script>{% endblock %}
+{% block content %}
+<section class="panel auth-panel flow">
+{% if page == "home" %}
+<h1>Your school’s clubs and activities</h1>
+<p>Find published activities, organise your club’s next meeting and follow submissions through teacher review.</p>
+<div class="actions"><a href="/login" class="button button--primary">Log in</a><a href="/signup" class="button button--secondary">Sign up</a></div>
+{% elif page == "login" %}
+<h1>Log in to ClubOS</h1>
+<form class="flow" id="login" method="post">
+{{ field("identifier","Username or email", required=true, autocomplete="username", max_length=255) }}
+{{ field("password","Password","password", required=true, autocomplete="current-password", max_length=128) }}
+{{ button("Log in",type="submit") }}
+</form><p>New to ClubOS? <a class="text-link" href="/signup">Sign up</a></p>
+{% else %}
+<h1>Sign up</h1>
+<div><h2>Have a School Code?</h2><p>Join your school as a student or teacher.</p><a class="text-link" href="/signup/member">Join a school</a></div>
+<div><h2>Want to use ClubOS at your school?</h2><p>Create a school and its first administrator account.</p><a class="text-link" href="/signup/school">Register a school</a></div>
+{% endif %}
+<p role="status" id="public-status" class="feedback"></p>
+</section>
+{% include "components/public-footer.html" %}
+{% endblock %}
