@@ -31,6 +31,7 @@ test("student submits a draft without category or attachments and a teacher publ
   await teacher.getByLabel("Decision").selectOption("CHANGES_REQUESTED");
   await teacher.getByRole("button",{name:"Submit review"}).click();
   await expect(teacher.getByLabel("Explanation")).toBeFocused();
+  await expect(teacher.getByText("Explain what the student needs to change.")).toBeVisible();
   await teacher.getByLabel("Decision").selectOption("APPROVED");
   await teacher.getByRole("button",{name:"Submit review"}).click();
   await teacher.getByRole("dialog").getByRole("button",{name:"Submit review"}).click();

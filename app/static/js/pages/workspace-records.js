@@ -25,14 +25,34 @@ function review(parent, url, name, selected = "APPROVED", extra = {}, allowDecis
     [selected,selected === "SELECTED" ? "Select representative" : "Approve"],["CHANGES_REQUESTED","Request changes"],["REJECTED","Reject"],
   ].filter(([value])=>allowDecision(value))});
   const comments = field(form,"comments","Explanation","textarea",{optional:true,max:5000});
-  const validate = () => {
-    comments.required = ["REJECTED","CHANGES_REQUESTED"].includes(decision.value);
-    const reason = decision.value === "CHANGES_REQUESTED" ? "Explain what the student needs to change before submitting this review." : "Explain why you are rejecting this request.";
-    comments.setCustomValidity(comments.required && !comments.value.trim() ? reason : "");
-  };
-  decision.addEventListener("change",validate); comments.addEventListener("input",validate);
-  action(form,"Submit review", data => ({url,body:{...data,...extra},replay:true,
-    confirm:`Submit “${readable(data.decision)}” for ${name}? ${data.comments}`}));
+  const explanationError = element("p", null, "feedback");
+  explanationError.id = comments.id + "-error";
+  explanationError.setAttribute("role", "status");
+  comments.setAttribute("aria-describedby", explanationError.id);
+  form.append(explanationError);
+
+  const needsExplanation = () => ["REJECTED", "CHANGES_REQUESTED"].includes(decision.value);
+  function clearExplanationError() {
+    comments.removeAttribute("aria-invalid");
+    explanationError.textContent = "";
+  }
+  decision.addEventListener("change", () => {
+    comments.setAttribute("aria-required", String(needsExplanation()));
+    clearExplanationError();
+  });
+  comments.addEventListener("input", clearExplanationError);
+  action(form, "Submit review", data => {
+    if (needsExplanation() && !data.comments.trim()) {
+      explanationError.textContent = decision.value === "CHANGES_REQUESTED"
+        ? "Explain what the student needs to change."
+        : "Explain why you are rejecting this request.";
+      comments.setAttribute("aria-invalid", "true");
+      comments.focus();
+      return;
+    }
+    return {url, body:{...data,...extra}, replay:true,
+      confirm:`Submit “${readable(data.decision)}” for ${name}? ${data.comments}`};
+  });
 }
 function activityForm(parent, url, club, data = {}, mode = "create") {
   const label = {create:"Create draft",edit:"Save draft",correct:"Create corrected draft",replace:"Create replacement draft"}[mode];
