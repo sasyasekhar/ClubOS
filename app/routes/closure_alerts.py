@@ -24,6 +24,7 @@ def pending_review_alerts(
     limit: int = Query(default=20, ge=1, le=50),
     after: UUID | None = None,
     attention_only: bool = False,
+    include_outside_window: bool = False,
     viewer: Account = Depends(require_alert_viewer),
     db: Session = Depends(get_db),
 ) -> PendingReviewAlertPage:
@@ -31,6 +32,7 @@ def pending_review_alerts(
     try:
         return list_pending_review_alerts(
             db, viewer, year_id, limit=limit, after=after, attention_only=attention_only,
+            include_outside_window=include_outside_window,
         )
     except AcademicYearError as exc:
         raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc

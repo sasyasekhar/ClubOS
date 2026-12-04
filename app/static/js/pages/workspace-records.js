@@ -19,11 +19,11 @@ export function revisionRow(parent,row) {
   record(parent,row.title || "Activity revision", [row.club_name,readable(row.status),row.activity_date].filter(Boolean).join(" · "))
     .append(link("View revision",revisionLink(row.club_id,row)));
 }
-function review(parent, url, name, selected = "APPROVED", extra = {}) {
+function review(parent, url, name, selected = "APPROVED", extra = {}, allowDecision = () => true) {
   const form = formFor(parent,"Review " + name);
   const decision = field(form,"decision","Decision","select",{choices:[
     [selected,selected === "SELECTED" ? "Select representative" : "Approve"],["CHANGES_REQUESTED","Request changes"],["REJECTED","Reject"],
-  ]});
+  ].filter(([value])=>allowDecision(value))});
   const comments = field(form,"comments","Explanation","textarea",{optional:true,max:5000});
   const validate = () => {
     comments.required = ["REJECTED","CHANGES_REQUESTED"].includes(decision.value);
@@ -145,13 +145,17 @@ export async function clubsPage(ctx) {
     paged(section("My memberships"),data.memberships,(p,row)=>record(p,row.club_name,readable(row.status)).append(link("View club",pageURL("club",{club:row.club_id}))),"memberships_after");
   }
   if(ctx.state || ctx.role==="TEACHER") return;
-  const requests=await request(withCursor("/workspace/club-requests"));
+  const scope=query.has("club")?"?club_id="+identifier("club"):"";
+  const requests=await request(withCursor("/workspace/club-requests"+scope));
   paged(section(ctx.role==="STUDENT"?"My club requests":"School clubs"),requests,(p,row)=>{
     const item=record(p,row.name,readable(row.status));
     if(ctx.role==="STUDENT") item.append(link("View club",pageURL("club",{club:row.id})));
     else {
-      item.append(link("Manage representatives",pageURL("club",{club:row.id})),link("Representative applications",pageURL("applications",{club:row.id})));
-      if(row.status==="PENDING") review(item,"/clubs/"+row.id+"/reviews",row.name);
+      item.append(link("Manage representatives",pageURL("club",{club:row.id})));
+      if(row.rollover) item.append(link("Representative applications",pageURL("applications",{club:row.id})));
+      if(row.awaiting_review && (!row.rollover || row.can_approve))
+        review(item,"/clubs/"+row.id+"/reviews",row.name,"APPROVED",{},
+          value=>value==="APPROVED"?row.can_approve:!row.rollover);
     }
   });
   if(ctx.role==="STUDENT") clubForm(section("Request a club"));
@@ -162,7 +166,8 @@ export async function clubPage(ctx) {
     const rows=await request(withCursor("/workspace/clubs/"+club+"/representatives"));
     paged(section("Club representatives"),rows,(p,m)=>{
       const row=record(p,m.full_name,readable(m.role)+" · "+readable(m.status));
-      const end=m.status==="ACTIVE";
+      if(!m.can_end && !m.can_rejoin) return;
+      const end=m.can_end;
       const label=end?"End membership":"Rejoin representative";
       const form=formFor(row,label);
       if(end) field(form,"reason","Reason (optional)","textarea",{optional:true,max:500});
@@ -187,18 +192,23 @@ export async function clubPage(ctx) {
 }
 export async function applicationsPage(ctx) {
   if(ctx.role==="SCHOOL_ADMIN") {
-    if(!query.has("club")) { section("Select a club").append(link("Browse school clubs","/app/clubs")); return; }
+    if(!query.has("club")) {
+      const clubs=await request(withCursor("/workspace/club-requests?rollover_only=true"));
+      paged(section("Carried-forward clubs"),clubs,(p,c)=>record(p,c.name,readable(c.status)).append(
+        link("Review applications",pageURL("applications",{club:c.id}))));
+      return;
+    }
     const club=identifier("club"), url="/clubs/"+club+"/representative-applications";
     paged(section("Club applications"),await request(withCursor(url)),(p,a)=>{
       const row=record(p,a.applicant_name,readable(a.status));
-      if(a.status==="PENDING") review(row,url+"/"+a.id+"/review",a.applicant_name,"SELECTED");
+      if(a.can_review) review(row,url+"/"+a.id+"/review",a.applicant_name,"SELECTED",{},value=>value!=="SELECTED" || a.can_select);
     });
   } else {
-    paged(section("Available positions"),await request(withCursor("/clubs/available-representative-positions")),(p,item)=>{
+    if(!query.has("application")) paged(section("Available positions"),await request(withCursor("/clubs/available-representative-positions")),(p,item)=>{
       const row=record(p,item.name,item.description);
       mutation(row,"Apply to represent club",{url:"/clubs/"+item.club_id+"/representative-applications",confirm:"Apply to represent "+item.name+"?",replay:true});
     });
-    paged(section("My applications"),await request(withCursor("/clubs/my-representative-applications","applications_after")),(p,a)=>record(p,"Representative application",readable(a.status)+" · "+(a.review_comments || a.club_id)),"applications_after");
+    paged(section("My applications"),await request(withCursor("/clubs/my-representative-applications"+(query.has("application")?"?application_id="+identifier("application"):""),"applications_after")),(p,a)=>record(p,"Representative application",readable(a.status)+" · "+(a.review_comments || a.club_id)).append(link("View club",pageURL("club",{club:a.club_id}))),"applications_after");
   }
 }
 export async function invitationsPage() {

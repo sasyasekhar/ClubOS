@@ -3,16 +3,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.academic_year import AcademicYear
-from app.models.academic_year_closure_request import AcademicYearClosureRequest
 from app.models.account import Account
 from app.models.audit_log import AuditLog
 from app.models.club import Club
-from app.models.enums import AcademicYearStatus, AccountType, ClosureRequestStatus, ClubStatus
+from app.models.enums import AcademicYearStatus, AccountType, ClubStatus
 from app.models.representative_application import RepresentativeApplication, RepresentativeApplicationStatus
 from app.models.school import School
 from app.models.school_admin import SchoolAdmin
@@ -25,7 +24,7 @@ from app.schemas.representative_application import (
     RepresentativePosition,
     ReviewedRepresentativeApplicationResponse,
 )
-from app.services.academic_year_write_guard import lock_club_for_year_write, require_completion_window_open
+from app.services.academic_year_write_guard import expired_completion_window, lock_club_for_year_write, require_completion_window_open
 from app.services.club_registration import ClubRequestError
 
 
@@ -140,15 +139,7 @@ def list_representative_positions(
             RepresentativeApplication.club_id == Club.id,
             RepresentativeApplication.applicant_account_id == student.id,
         ).exists()
-        expired = select(AcademicYearClosureRequest.id).where(
-            AcademicYearClosureRequest.school_id == school_id,
-            AcademicYearClosureRequest.academic_year_id == AcademicYear.id,
-            AcademicYearClosureRequest.status.in_((ClosureRequestStatus.PENDING, ClosureRequestStatus.CONFIRMED)),
-            or_(
-                AcademicYearClosureRequest.completion_deadline_at <= func.statement_timestamp(),
-                AcademicYearClosureRequest.finalized_at.is_not(None),
-            ),
-        ).exists()
+        expired = expired_completion_window(AcademicYear.id)
         query = (
             select(Club.id.label("club_id"), Club.academic_year_id, Club.name, Club.description, Club.category)
             .join(AcademicYear, and_(
@@ -174,7 +165,7 @@ def list_representative_positions(
 
 
 def list_student_representative_applications(
-    db: Session, student: Account, *, limit: int, after: UUID | None,
+    db: Session, student: Account, *, limit: int, after: UUID | None, application_id: UUID | None = None,
 ) -> RepresentativePage[RepresentativeApplicationResponse]:
     _require_page_limit(limit)
     with _application_operation(db):
@@ -183,6 +174,8 @@ def list_student_representative_applications(
             RepresentativeApplication.school_id == school_id,
             RepresentativeApplication.applicant_account_id == student.id,
         )
+        if application_id is not None:
+            query = query.where(RepresentativeApplication.id == application_id)
         if after is not None:
             query = query.where(RepresentativeApplication.id > after)
         rows = db.scalars(query.order_by(RepresentativeApplication.id).limit(limit + 1)).all()
@@ -198,14 +191,17 @@ def list_club_representative_applications(
     _require_page_limit(limit)
     with _application_operation(db):
         school_id = _admin_school(db, admin)
-        club_exists = db.scalar(select(Club.id).where(
+        club = db.scalar(select(Club).where(
             Club.id == club_id, Club.school_id == school_id, Club.rolled_over_from_club_id.is_not(None),
         ))
-        if club_exists is None:
+        if club is None:
             raise ClubRequestError(404, "Carried-forward club not found.")
 
+        writable = db.scalar(select(AcademicYear.id).where(AcademicYear.id == club.academic_year_id,
+            AcademicYear.status == AcademicYearStatus.ACTIVE, ~expired_completion_window(AcademicYear.id))) is not None
+        vacant = club.status == ClubStatus.PENDING and selected_representative_account_id(db, club) is None
         query = (
-            select(RepresentativeApplication, Account.full_name)
+            select(RepresentativeApplication, Account.full_name, Account.is_active, Account.account_type)
             .join(Account, and_(
                 Account.id == RepresentativeApplication.applicant_account_id,
                 Account.school_id == RepresentativeApplication.school_id,
@@ -218,9 +214,10 @@ def list_club_representative_applications(
         items = [
             RepresentativeApplicantResponse(
                 **ReviewedRepresentativeApplicationResponse.model_validate(application).model_dump(),
-                applicant_name=name,
+                applicant_name=name, can_review=writable and application.status == RepresentativeApplicationStatus.PENDING,
+                can_select=writable and vacant and active and role == AccountType.STUDENT and application.status == RepresentativeApplicationStatus.PENDING,
             )
-            for application, name in rows[:limit]
+            for application, name, active, role in rows[:limit]
         ]
         return RepresentativePage[RepresentativeApplicantResponse](
             items=items, next_cursor=items[-1].id if len(rows) > limit else None,

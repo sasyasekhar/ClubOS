@@ -28,3 +28,4 @@ from app.models.operation_receipt import OperationReceipt
 from app.models.maintenance_state import MaintenanceState
 
 from app.models.registration_acceptance import RegistrationAcceptance
+from app.models.notification_read import NotificationRead

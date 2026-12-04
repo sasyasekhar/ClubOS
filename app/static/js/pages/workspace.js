@@ -1,3 +1,4 @@
+import { platformOverview, schoolOverview, notificationInbox, unreadCount } from "./workspace-overview.js";
 import { manageYear } from "./year-management.js";
 import { authFetch, signOut } from "../session.js";
 import { mountAccountSearch } from "../components/account-search.js";
@@ -18,7 +19,7 @@ function destinations(ctx) {
   const items = {
     SCHOOL_ADMIN:["overview","clubs","published","applications","years","history","notifications","impersonation"],
     TEACHER:["overview","activities","clubs","published","invitations","history","notifications"],
-    STUDENT:["overview","activities","clubs","published","applications","history"],
+    STUDENT:["overview","activities","clubs","published","applications","history","notifications"],
   };
   return items[ctx.role] || ["overview"];
 }
@@ -34,7 +35,15 @@ function navLink(key) {
   return a;
 }
 function navigation(ctx) {
-  const items=destinations(ctx);
+  const destinationsForRole=destinations(ctx);
+  const items=destinationsForRole.filter(key=>key!=="notifications");
+  if(destinationsForRole.includes("notifications")) {
+    const bell=navLink("notifications");
+    bell.id="workspace-notifications";
+    bell.className="button button--quiet icon-button";
+    bell.querySelector(".rail-label").className="sr-only";
+    byId("identity").prepend(bell);
+  }
   const mobile=document.querySelector(".mobile-destinations"), more=byId("more-links");
   byId("desktop-destinations").replaceChildren(...items.map(navLink));
   mobile.replaceChildren(...items.slice(0,3).map(navLink));
@@ -140,20 +149,37 @@ async function yearsPage() {
   const teacher=teacherPicker(designation);
   action(designation,"Designate teacher",values=>({url:"/academic-years/closure-teacher",method:"PUT",body:{teacher_account_id:values.teacher_account_id},
     confirm:"Designate "+teacher.selectedOptions[0].text+" to request academic year closure?"}));
+  if(years.some(year=>year.status==="ACTIVE")) return;
   const form=formFor(section("Create academic year"),"New academic year");
   field(form,"name","Year name","text",{max:50});field(form,"start_date","Start date","date");field(form,"end_date","End date","date");
   action(form,"Create academic year",data=>({url:"/academic-years",body:data,confirm:"Create "+data.name+" from "+data.start_date+" through "+data.end_date+"?",replay:true}));
+}
+async function publications(title,url) {
+  const data=await request(withCursor(url));
+  const panel=section(title);
+  paged(panel,data,publication);
+  if(data.items.length && !data.next_cursor) panel.append(element("p","End of publications."));
+}
+
+async function notificationBadge() {
+  const bell=byId("workspace-notifications");
+  if(!bell) return;
+  try {
+    const count=await unreadCount();
+    if(count) {
+      bell.setAttribute("aria-label","Notifications, "+count+" unread");
+      bell.title=bell.getAttribute("aria-label");
+      bell.append(element("span",count>99?"99+":String(count),"unread-count"));
+    }
+  } catch { /* The inbox remains reachable and offers retry on failure. */ }
 }
 async function render(ctx) {
   const allowed=destinations(ctx);
   if(!allowed.includes(({revision:"activities",club:"clubs"}[page] || page))) throw Object.assign(new Error(),{status:403});
   switch(page) {
     case "overview":
-      if(ctx.role==="PLATFORM_OWNER") { section("Platform account").append(element("p","Your platform account is signed in."));return; }
-      if(ctx.role==="SCHOOL_ADMIN") {
-        section(ctx.school || "School administration").append(element("p","Review school clubs, manage academic years and browse published activities."));
-        return;
-      }
+      if(ctx.role==="PLATFORM_OWNER") return platformOverview();
+      if(ctx.role==="SCHOOL_ADMIN") return schoolOverview(ctx);
       return memberOverview(ctx);
     case "activities": return memberOverview(ctx);
     case "club": return clubPage(ctx);
@@ -161,15 +187,13 @@ async function render(ctx) {
     case "revision": return revisionPage(ctx);
     case "applications": return applicationsPage(ctx);
     case "invitations": return invitationsPage();
-    case "published": return paged(section("Current publications"),await request(ctx.state?ctx.prefix+"/published-activities?limit=50":"/activities/published?limit=50"),publication);
+    case "published": return publications("Current publications",ctx.state?ctx.prefix+"/published-activities/page":"/activities/published/page");
     case "years": return yearsPage();
     case "history":
-      if(query.has("year")) return paged(section("Historical publications"),await request(withCursor("/academic-years/"+identifier("year")+"/published-activities")),publication);
+      if(query.has("year")) return publications("Historical publications","/academic-years/"+identifier("year")+"/published-activities");
       return paged(section("Past academic years"),await request(withCursor("/academic-years/history")),(p,y)=>record(p,y.name,readable(y.status)).append(link("Browse activities",pageURL("history",{year:y.id}))));
     case "impersonation": return impersonationPage();
-    case "notifications":
-      if(!ctx.year) { section("Pending review alerts").append(element("p","There is no active academic year.")); return; }
-      return paged(section("Pending review alerts"),await request(withCursor("/academic-years/"+ctx.year.id+"/pending-review-alerts")),(p,r)=>record(p,r.club_name,r.message+" · "+new Date(r.completion_deadline_at).toLocaleString()));
+    case "notifications": return notificationInbox();
   }
 }
 function expired() { location.replace("/login?expired=1"); }
@@ -182,7 +206,7 @@ async function start() {
     const data=await request("/workspace/context");
     const state=data.impersonation?.active ? data.impersonation : null;
     const ctx={...data,actualRole:data.role,role:state?.represented_role || data.role,state,prefix:state?"/admin/impersonation":""};
-    navigation(ctx); identity(ctx); banner(ctx); await render(ctx);
+    navigation(ctx); identity(ctx); banner(ctx); void notificationBadge(); await render(ctx);
   } catch(error) {
     if(error.status===401) { expired(); return; }
     content.replaceChildren();status.textContent=message(error);

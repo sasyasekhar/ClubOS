@@ -4,7 +4,7 @@ from sqlalchemy import (
     UUID,
     DateTime,
     ForeignKey,
-    ForeignKeyConstraint,
+    Index,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -15,7 +15,7 @@ from app.models.base import Base
 class Activity(Base):
     __tablename__ = "activities"
 
-    __table_args__ = ()
+    __table_args__ = (Index("ix_activity_feed_created", "created_at", "id"),)
 
 
     id: Mapped[uuid.UUID] = mapped_column(

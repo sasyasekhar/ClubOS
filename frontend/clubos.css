@@ -328,3 +328,14 @@
     .field select { appearance:auto; background-image:none; }
   }
 }
+
+.live-workspace .unread-count {
+  background: #365747;
+  color: #fff9ee;
+  border-radius: 10px;
+  padding: 0 .4rem;
+  font: 700 .75rem/1.5 "Nunito Sans", sans-serif;
+}
+#workspace-notifications { position: relative; }
+#workspace-notifications[aria-current] { background: var(--color-selection); }
+#workspace-notifications .unread-count { position: absolute; right: -.35rem; top: -.15rem; }

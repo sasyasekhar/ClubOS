@@ -2,8 +2,8 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from app.config.database import get_db
 from app.models.academic_year_closure_request import AcademicYearClosureRequest
@@ -12,6 +12,10 @@ from app.models.account import Account
 from app.models.club import Club
 from app.models.club_membership import ClubMembership
 from app.models.enums import AcademicYearStatus, AccountType, ClubRole, ClubStatus, MembershipStatus
+from app.models.academic_year_final_export import AcademicYearFinalExport
+from app.services.academic_year_write_guard import expired_completion_window
+from app.services.representative_applications import _selected_applicant_query
+from app.services.closure_alerts import eligible_active_teacher_exists
 from app.services.dashboard import get_dashboard_club
 from app.services.activity_drafts import ActivityError
 from app.services.teacher_replacement import available_invitation_action
@@ -50,7 +54,7 @@ def workspace_context(response: Response, context: AuthenticationContext = Depen
 
 
 @router.get("/club-requests")
-def club_requests(response: Response, after: UUID | None = None,
+def club_requests(response: Response, after: UUID | None = None, club_id: UUID | None = None, rollover_only: bool = False,
                   viewer: Account = Depends(require_roles(AccountType.SCHOOL_ADMIN, AccountType.STUDENT)),
                   db: Session = Depends(get_db)):
     response.headers.update(PRIVATE_HEADERS)
@@ -62,6 +66,19 @@ def club_requests(response: Response, after: UUID | None = None,
     else:
         school_id = viewer.school_id
     query = select(Club.id, Club.name, Club.status, Club.description, Club.category).where(Club.school_id == school_id)
+    if club_id:
+        query = query.where(Club.id == club_id)
+    if rollover_only:
+        query = query.where(Club.rolled_over_from_club_id.is_not(None))
+    if viewer.account_type == AccountType.SCHOOL_ADMIN:
+        rollover = Club.rolled_over_from_club_id.is_not(None)
+        selected = _selected_applicant_query(school_id, Club.id).correlate(Club).scalar_subquery()
+        applicant = select(Account.id).where(Account.id == func.coalesce(Club.created_by, selected),
+            Account.school_id == Club.school_id, Account.is_active, Account.account_type == AccountType.STUDENT).correlate(Club).exists()
+        writable = (AcademicYear.status == AcademicYearStatus.ACTIVE) & ~expired_completion_window(AcademicYear.id)
+        query = query.join(AcademicYear, AcademicYear.id == Club.academic_year_id).add_columns(
+            rollover.label("rollover"), (writable & (Club.status == ClubStatus.PENDING)).label("awaiting_review"),
+            (applicant & (~rollover | eligible_active_teacher_exists())).label("can_approve"))
     if viewer.account_type == AccountType.STUDENT:
         # A current or former representative already reaches the club through My memberships.
         listed_membership = select(ClubMembership.id).where(
@@ -123,13 +140,40 @@ def representatives(club_id: UUID, response: Response, after: UUID | None = None
         school_id = require_admin_school(db, admin)
     except AcademicYearError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
-    if not db.scalar(select(Club.id).where(Club.id == club_id, Club.school_id == school_id)):
+    club = db.scalar(select(Club).where(Club.id == club_id, Club.school_id == school_id))
+    if club is None:
         raise HTTPException(404, "Club not found.")
-    query = select(ClubMembership.id, Account.full_name, ClubMembership.role, ClubMembership.status).join(
-        Account, Account.id == ClubMembership.account_id).where(
+    writable = club.status == ClubStatus.ACTIVE and db.scalar(select(AcademicYear.id).where(
+        AcademicYear.id == club.academic_year_id, AcademicYear.status == AcademicYearStatus.ACTIVE,
+        ~expired_completion_window(AcademicYear.id))) is not None
+    current = aliased(ClubMembership)
+    occupied = select(current.id).where(current.club_id == club_id, current.role == ClubMembership.role,
+                                        current.status.in_((MembershipStatus.ACTIVE, MembershipStatus.PENDING))).exists()
+    student = club.created_by or db.scalar(_selected_applicant_query(school_id, club.id))
+    eligible = or_((ClubMembership.role == ClubRole.STUDENT_REP) & (Account.id == student) & (Account.account_type == AccountType.STUDENT),
+                   (ClubMembership.role == ClubRole.TEACHER_REP) & (Account.account_type == AccountType.TEACHER))
+    query = select(ClubMembership.id, Account.full_name, ClubMembership.role, ClubMembership.status,
+                   ((ClubMembership.status == MembershipStatus.ACTIVE) & writable).label("can_end"),
+                   ((ClubMembership.status == MembershipStatus.ENDED) & writable & Account.is_active & eligible & ~occupied).label("can_rejoin")
+                   ).join(Account, Account.id == ClubMembership.account_id).where(
         ClubMembership.club_id == club_id, Account.school_id == school_id,
         ClubMembership.status.in_((MembershipStatus.ACTIVE, MembershipStatus.ENDED)))
     if after:
         query = query.where(ClubMembership.id > after)
     rows = db.execute(query.order_by(ClubMembership.id).limit(21)).mappings().all()
     return {"items": [dict(row) for row in rows[:20]], "next_cursor": rows[19].id if len(rows) > 20 else None}
+
+@router.get("/years/{year_id}")
+def year_details(year_id: UUID, response: Response, admin: Account = Depends(require_roles(AccountType.SCHOOL_ADMIN)),
+                 db: Session = Depends(get_db)):
+    response.headers.update(PRIVATE_HEADERS)
+    try:
+        school = require_admin_school(db, admin)
+    except AcademicYearError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+    year = db.execute(select(AcademicYear.name, AcademicYear.start_date, AcademicYear.end_date, AcademicYear.status,
+        select(AcademicYearFinalExport.export_id).where(AcademicYearFinalExport.academic_year_id == AcademicYear.id).exists().label("exported")
+    ).where(AcademicYear.id == year_id, AcademicYear.school_id == school)).mappings().one_or_none()
+    if year is None:
+        raise HTTPException(404, "Academic year unavailable.", headers=PRIVATE_HEADERS)
+    return dict(year)

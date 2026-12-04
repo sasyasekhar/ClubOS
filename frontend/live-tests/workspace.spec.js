@@ -108,6 +108,7 @@ test("loading terminates with retry and respects reduced motion",async ({page,br
 
 test("desktop and mobile controls retain focus, contrast, rounded edges and safe width",async ({page,browserName})=>{
   const { default: AxeBuilder }=await import("@axe-core/playwright");
+  await page.emulateMedia({reducedMotion:"reduce"});
   await login(page,dataFor(browserName),"student");
   for(const width of [320,390,768,1024,1440]) {
     await page.setViewportSize({width,height:850});
@@ -131,4 +132,137 @@ test("teacher can sign out and returning to a private route requires a new login
   await expect(page).toHaveURL(/\/login$/);
   await page.goto("/app/overview");
   await expect(page).toHaveURL(/\/login\?expired=1$/);
+});
+
+async function confirmAction(page, name, container=page) {
+  await container.getByRole("button",{name,exact:true}).click();
+  const dialog = page.getByRole("dialog");
+  await Promise.all([
+    page.waitForNavigation({waitUntil:"domcontentloaded"}),
+    dialog.getByRole("button",{name,exact:true}).click(),
+  ]);
+}
+
+test("owner searches aggregate school information and cannot open school records",async ({page,browserName})=>{
+  const data=dataFor(browserName);
+  await login(page,data,"owner");
+  const search=page.getByRole("form",{name:"Search schools"});
+  await search.getByLabel("School name").fill(data.school);
+  await search.getByRole("button",{name:"Search schools"}).click();
+  const school=page.locator(".record").filter({has:page.getByRole("heading",{name:data.school,exact:true})});
+  await expect(school).toContainText("1 students");
+  await expect(school).toContainText("1 teachers");
+  await expect(page.getByRole("link",{name:"Notifications"})).toHaveCount(0);
+  await page.goto("/app/activities");
+  await expect(page.locator("#page-status")).toContainText("cannot perform");
+});
+
+test("admin closes, exports, archives and rolls a club through fresh representative selection",async ({page,browser,browserName,baseURL})=>{
+  test.setTimeout(90000);
+  const data=dataFor(browserName).lifecycle;
+  await login(page,data,"admin");
+  await page.setViewportSize({width:390,height:844});
+  const bell=page.getByRole("link",{name:"Notifications, 1 unread",exact:true});
+  await expect(bell).toHaveCount(1);
+  await page.goto("/app/published");
+  const activities = new Set();
+  for (const size of [20,20,14]) {
+    const records = page.getByRole("heading",{name:/^Publication \d+$/});
+    await expect(records).toHaveCount(size);
+    for (const title of await records.allTextContents()) activities.add(title);
+    if (size === 20) await page.getByRole("link",{name:"Next page"}).click();
+  }
+  expect(activities.size).toBe(54);
+  await expect(page.getByText("End of publications.")).toBeVisible();
+  await bell.click();
+  await expect(page.getByRole("heading",{name:"Completion window ended"})).toBeVisible();
+  await page.getByRole("button",{name:"Mark as read",exact:true}).click();
+  await expect(page.getByText("0 unread",{exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"View related record"}).click();
+  await expect(page.getByRole("heading",{name:"Pending review monitoring"})).toBeVisible();
+  await confirmAction(page,"Confirm closure");
+  const download=page.waitForEvent("download");
+  await page.getByRole("button",{name:"Download year export"}).click();
+  expect((await download).suggestedFilename()).toMatch(/\.zip$/);
+  await page.getByLabel("I have saved the final export").check();
+  await confirmAction(page,"Archive year");
+  await page.getByRole("link",{name:"Browse year publications"}).click();
+  await expect(page.getByRole("heading",{name:"Historical publications"})).toBeVisible();
+  await page.getByRole("link",{name:"Next page"}).click();
+  await page.getByRole("link",{name:"Next page"}).click();
+  await expect(page.getByText("End of publications.")).toBeVisible();
+  await page.goto("/app/years");
+  const year=page.getByRole("form",{name:"New academic year"});
+  await year.getByLabel("Year name").fill("Next school year");
+  await year.getByLabel("Start date").fill("2027-01-01");
+  await year.getByLabel("End date").fill("2027-12-31");
+  await confirmAction(page,"Create academic year",year);
+  const designation=page.getByRole("form",{name:"Designate closure teacher"});
+  await designation.getByLabel("Find a teacher by name").fill("Test teacher");
+  await expect(designation.getByLabel("Teacher",{exact:true}).locator("option")).toHaveCount(2);
+  await designation.getByLabel("Teacher",{exact:true}).selectOption({index:1});
+  await confirmAction(page,"Designate teacher",designation);
+  await page.locator(".record").filter({has:page.getByRole("heading",{name:"Next school year"})}).getByRole("link",{name:"Manage year"}).click();
+  await confirmAction(page,"Carry club forward");
+  await expect(page.getByText("Already carried forward.")).toBeVisible();
+
+  const student=await browser.newPage({baseURL});
+  await login(student,data,"student");
+  await student.goto("/app/applications");
+  await confirmAction(student,"Apply to represent club");
+  await page.goto("/app/applications");
+  await page.getByRole("link",{name:"Review applications"}).click();
+  await page.getByLabel("Decision").selectOption("SELECTED");
+  await confirmAction(page,"Submit review");
+  await student.goto("/app/notifications");
+  await student.getByRole("button",{name:"Mark all as read"}).click();
+  await expect(student.getByText("0 unread",{exact:true})).toBeVisible();
+  await student.getByRole("link",{name:"View related record"}).click();
+  await student.getByRole("link",{name:"View club"}).click();
+  const invite=student.getByRole("form",{name:"Choose teacher"});
+  await invite.getByLabel("Find a teacher by name").fill("Test teacher");
+  await expect(invite.getByLabel("Teacher",{exact:true}).locator("option")).toHaveCount(2);
+  await invite.getByLabel("Teacher",{exact:true}).selectOption({index:1});
+  await confirmAction(student,"Invite teacher",invite);
+  const teacher=await browser.newPage({baseURL});
+  await login(teacher,data,"teacher");
+  await teacher.goto("/app/notifications");
+  await teacher.getByRole("link",{name:"View related record"}).click();
+  await teacher.getByLabel("Response",{exact:true}).selectOption("ACCEPT");
+  await confirmAction(teacher,"Respond to invitation");
+  await page.goto("/app/clubs");
+  const pending=page.locator(".record").filter({has:page.getByLabel("Decision")});
+  await pending.getByLabel("Decision").selectOption("APPROVED");
+  await confirmAction(page,"Submit review",pending);
+  const copied=student.url();
+  await page.goto(copied);
+  const representative=page.locator(".record").filter({has:page.getByRole("heading",{name:"Test teacher"})});
+  await confirmAction(page,"End membership",representative);
+  await confirmAction(page,"Rejoin representative",representative);
+  await teacher.goto("/app/notifications");
+  await expect(teacher.getByRole("heading",{name:"Representative membership ended"})).toBeVisible();
+  await teacher.close();
+  await student.close();
+});
+
+test("inbox and publication failures offer retry and keep the mobile layout accessible",async ({page,browserName})=>{
+  const data=dataFor(browserName);
+  await page.setViewportSize({width:320,height:780});
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await login(page,data,"student");
+  for (const [url,path,title] of [["/notifications","notifications","Inbox"],["/activities/published/page","published","Current publications"]]) {
+    const pattern=target=>target.pathname===url;
+    await page.route(pattern,route=>route.fulfill({status:503}));
+    await page.goto("/app/"+path);
+    await expect(page.locator("#page-status")).toContainText("temporarily unavailable");
+    await page.unroute(pattern);
+    await page.getByRole("button",{name:"Retry loading"}).click();
+    await expect(page.getByRole("heading",{name:title,exact:true})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    if(path==="notifications") {
+      const { default: AxeBuilder }=await import("@axe-core/playwright");
+      const result=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa","wcag22aa"]).analyze();
+      expect(result.violations.map(v=>v.id)).toEqual([]);
+    }
+  }
 });

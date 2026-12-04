@@ -11,7 +11,7 @@ class PendingReviewAlert(BaseModel):
     activity_id: UUID
     revision_id: UUID
     message: str
-    completion_deadline_at: datetime
+    completion_deadline_at: datetime | None
     created_at: datetime
     needs_attention: bool
 

@@ -51,6 +51,8 @@ class ActivityRevision(Base):
             name="ck_purged_revision_empty",
         ),
 
+        Index("ix_publication_cursor", "activity_date", "id",
+              postgresql_where=text("is_published AND superseded_at IS NULL AND content_purged_at IS NULL")),
         Index(
             "uq_one_published_revision_per_activity",
             "activity_id",

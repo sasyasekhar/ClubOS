@@ -36,6 +36,8 @@ class ReviewedRepresentativeApplicationResponse(RepresentativeApplicationRespons
 
 class RepresentativeApplicantResponse(ReviewedRepresentativeApplicationResponse):
     applicant_name: str
+    can_review: bool
+    can_select: bool
 
 
 Item = TypeVar("Item", bound=BaseModel)

@@ -72,6 +72,54 @@ def _alert_school(db: Session, viewer: Account, *, attention_only: bool) -> UUID
     return school_id
 
 
+def pending_review_alert_query(
+    school_id: UUID, viewer: Account, attention_only: bool, *, include_outside_window: bool = False,
+):
+    window = AcademicYearClosureRequest
+    is_teacher = viewer.account_type == AccountType.TEACHER
+    needs_attention = ~and_(Club.status == ClubStatus.ACTIVE, eligible_active_teacher_exists())
+    window_scope = and_(
+        window.academic_year_id == AcademicYear.id,
+        window.school_id == AcademicYear.school_id,
+        window.status == ClosureRequestStatus.PENDING,
+        window.requested_at <= func.statement_timestamp(),
+    )
+    query = (
+        select(
+            Club.id.label("club_id"), Club.name.label("club_name"),
+            Activity.id.label("activity_id"), ActivityRevision.id.label("revision_id"),
+            window.completion_deadline_at,
+            func.greatest(
+                window.requested_at,
+                func.coalesce(ActivityRevision.submitted_at, ActivityRevision.created_at),
+            ).label("created_at"),
+            (false() if is_teacher else needs_attention).label("needs_attention"),
+        )
+        .select_from(ActivityRevision)
+        .join(Activity, Activity.id == ActivityRevision.activity_id)
+        .join(Club, Club.id == Activity.club_id)
+        .join(AcademicYear, and_(
+            AcademicYear.id == Club.academic_year_id,
+            AcademicYear.school_id == Club.school_id,
+        ))
+        .join(window, window_scope, isouter=include_outside_window)
+        .where(
+            AcademicYear.school_id == school_id,
+            AcademicYear.status == AcademicYearStatus.ACTIVE,
+            ActivityRevision.status == ActivityRevisionStatus.PENDING,
+        )
+    )
+    if is_teacher:
+        query = query.where(
+            Club.status == ClubStatus.ACTIVE,
+            eligible_active_teacher_exists(teacher_id=viewer.id),
+            window.completion_deadline_at > func.statement_timestamp(),
+        )
+    elif attention_only:
+        query = query.where(needs_attention)
+    return query
+
+
 def list_pending_review_alerts(
     db: Session,
     viewer: Account,
@@ -80,55 +128,22 @@ def list_pending_review_alerts(
     limit: int,
     after: UUID | None,
     attention_only: bool,
+    include_outside_window: bool = False,
 ) -> PendingReviewAlertPage:
     try:
         db.execute(text("SET LOCAL statement_timeout = '10s'"))
         school_id = _alert_school(db, viewer, attention_only=attention_only)
+        if include_outside_window and viewer.account_type != AccountType.SCHOOL_ADMIN:
+            raise AcademicYearError(403, "Permission denied.")
         year = db.scalar(select(AcademicYear.id).where(
             AcademicYear.id == year_id, AcademicYear.school_id == school_id,
         ))
         if year is None:
             raise AcademicYearError(404, "Academic year not found.")
 
-        window = AcademicYearClosureRequest
-        is_teacher = viewer.account_type == AccountType.TEACHER
-        needs_attention = ~(and_(Club.status == ClubStatus.ACTIVE, eligible_active_teacher_exists()))
-        query = (
-            select(
-                Club.id.label("club_id"), Club.name.label("club_name"),
-                Activity.id.label("activity_id"), ActivityRevision.id.label("revision_id"),
-                window.completion_deadline_at,
-                func.greatest(
-                    window.requested_at,
-                    func.coalesce(ActivityRevision.submitted_at, ActivityRevision.created_at),
-                ).label("created_at"),
-                (false() if is_teacher else needs_attention).label("needs_attention"),
-            )
-            .select_from(ActivityRevision)
-            .join(Activity, Activity.id == ActivityRevision.activity_id)
-            .join(Club, Club.id == Activity.club_id)
-            .join(AcademicYear, and_(
-                AcademicYear.id == Club.academic_year_id,
-                AcademicYear.school_id == Club.school_id,
-            ))
-            .join(window, and_(window.academic_year_id == AcademicYear.id, window.school_id == AcademicYear.school_id))
-            .where(
-                AcademicYear.id == year_id,
-                AcademicYear.school_id == school_id,
-                AcademicYear.status == AcademicYearStatus.ACTIVE,
-                window.status == ClosureRequestStatus.PENDING,
-                window.requested_at <= func.statement_timestamp(),
-                ActivityRevision.status == ActivityRevisionStatus.PENDING,
-            )
-        )
-        if is_teacher:
-            query = query.where(
-                Club.status == ClubStatus.ACTIVE,
-                eligible_active_teacher_exists(teacher_id=viewer.id),
-                window.completion_deadline_at > func.statement_timestamp(),
-            )
-        elif attention_only:
-            query = query.where(needs_attention)
+        query = pending_review_alert_query(
+            school_id, viewer, attention_only, include_outside_window=include_outside_window,
+        ).where(AcademicYear.id == year_id)
         if after is not None:
             query = query.where(ActivityRevision.id > after)
 
@@ -146,7 +161,7 @@ def list_pending_review_alerts(
             activity_id=row.activity_id,
             revision_id=row.revision_id,
             message=f"{row.club_name} has an activity awaiting review.",
-            completion_deadline_at=row.completion_deadline_at.astimezone(timezone.utc),
+            completion_deadline_at=row.completion_deadline_at.astimezone(timezone.utc) if row.completion_deadline_at else None,
             created_at=row.created_at.astimezone(timezone.utc),
             needs_attention=row.needs_attention,
         )

@@ -49,7 +49,7 @@ def available_representative_positions(
 
 @router.get("/my-representative-applications")
 def my_representative_applications(
-    response: Response,
+    response: Response, application_id: UUID | None = None,
     limit: int = Query(default=20, ge=1, le=MAX_REPRESENTATIVE_PAGE_SIZE),
     after: UUID | None = None,
     student: Account = Depends(require_student),
@@ -57,7 +57,7 @@ def my_representative_applications(
 ) -> RepresentativePage[RepresentativeApplicationResponse]:
     response.headers.update(PRIVATE_HEADERS)
     try:
-        return list_student_representative_applications(db, student, limit=limit, after=after)
+        return list_student_representative_applications(db, student, limit=limit, after=after, application_id=application_id)
     except ClubRequestError as exc:
         raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
 

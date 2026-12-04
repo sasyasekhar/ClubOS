@@ -20,7 +20,10 @@ from app.schemas.impersonation import (
 from app.services.activity_attachments import load_activity_attachment
 from app.services.activity_review import review_impersonated_activity
 from app.services.dashboard import authorized_dashboard_revision, get_dashboard, get_dashboard_club, get_dashboard_revision
+from app.schemas.academic_year_history import HistoricalActivityPage
+from app.services.activity_publications import current_publication_page
 from app.services.impersonation import (
+    PUBLICATIONS_VIEWED,
     ImpersonationError,
     audited_impersonated_read,
     current_impersonation,
@@ -107,6 +110,19 @@ def view_impersonated_publications(
     except ImpersonationError as exc:
         raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
 
+
+@router.get("/published-activities/page")
+def impersonated_publication_page(
+    response: Response, limit: int = Query(default=20, ge=1, le=50),
+    after: str | None = Query(default=None, max_length=115),
+    context: AuthenticationContext = Depends(require_auth_context), db: Session = Depends(get_db),
+) -> HistoricalActivityPage:
+    response.headers.update(PRIVATE_HEADERS)
+    try:
+        with audited_impersonated_read(db, context, action=PUBLICATIONS_VIEWED, entity_type="school_activity_feed") as viewer:
+            return current_publication_page(db, viewer, limit, after)
+    except ImpersonationError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
 
 @router.get("/dashboard")
 def view_impersonated_dashboard(

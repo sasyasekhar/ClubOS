@@ -14,6 +14,16 @@ from app.models.enums import AcademicYearStatus, ClosureRequestStatus
 COMPLETION_WINDOW_ENDED_CODE = "ACADEMIC_YEAR_COMPLETION_WINDOW_ENDED"
 
 
+def expired_completion_window(year_id):
+    """SQL predicate for discovery screens corresponding to the authoritative write guard."""
+    return select(AcademicYearClosureRequest.id).where(
+        AcademicYearClosureRequest.academic_year_id == year_id,
+        AcademicYearClosureRequest.status.in_((ClosureRequestStatus.PENDING, ClosureRequestStatus.CONFIRMED)),
+        (AcademicYearClosureRequest.completion_deadline_at <= func.statement_timestamp())
+        | AcademicYearClosureRequest.finalized_at.is_not(None),
+    ).exists()
+
+
 def require_completion_window_open(
     db: Session,
     year: AcademicYear,

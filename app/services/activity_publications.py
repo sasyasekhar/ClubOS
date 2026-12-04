@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import Select, and_, select, tuple_
@@ -21,7 +21,7 @@ from app.services.activity_drafts import ActivityError
 HISTORICAL_YEAR_STATUSES = (AcademicYearStatus.CLOSED, AcademicYearStatus.ARCHIVED)
 
 
-def _publication_school(db: Session, viewer: Account) -> UUID:
+def publication_school(db: Session, viewer: Account) -> UUID:
     if (
         viewer.account_type not in (AccountType.STUDENT, AccountType.TEACHER, AccountType.SCHOOL_ADMIN)
         or not viewer.is_active
@@ -77,7 +77,7 @@ def _publications(school_id: UUID) -> Select:
 
 
 def list_published_activities(db: Session, viewer: Account, limit: int = 20):
-    school_id = _publication_school(db, viewer)
+    school_id = publication_school(db, viewer)
     query = _publications(school_id).where(AcademicYear.status == AcademicYearStatus.ACTIVE)
     return [dict(row) for row in db.execute(query.limit(limit)).mappings()]
 
@@ -95,7 +95,7 @@ def _cursor_key(after: str) -> tuple[date, UUID]:
 def list_historical_academic_years(
     db: Session, viewer: Account, limit: int, after: str | None,
 ) -> AcademicYearHistoryPage:
-    school_id = _publication_school(db, viewer)
+    school_id = publication_school(db, viewer)
     query = select(AcademicYear).where(
         AcademicYear.school_id == school_id,
         AcademicYear.status.in_(HISTORICAL_YEAR_STATUSES),
@@ -113,7 +113,7 @@ def list_historical_academic_years(
 def list_historical_publications(
     db: Session, viewer: Account, year_id: UUID, limit: int, after: str | None,
 ) -> HistoricalActivityPage:
-    school_id = _publication_school(db, viewer)
+    school_id = publication_school(db, viewer)
     history_scope = (
         AcademicYear.id == year_id,
         AcademicYear.school_id == school_id,
@@ -122,7 +122,31 @@ def list_historical_publications(
     if db.scalar(select(AcademicYear.id).where(*history_scope)) is None:
         raise ActivityError(404, "Academic year not found.")
 
-    query = _publications(school_id).where(*history_scope)
+    return _publication_page(db, _publications(school_id).where(*history_scope), limit, after)
+
+
+def current_publication_page(db: Session, viewer: Account, limit: int, after: str | None):
+    query = _publications(publication_school(db, viewer)).where(AcademicYear.status == AcademicYearStatus.ACTIVE)
+    # Published revisions can be replaced between requests. The activity's creation key never moves.
+    query = query.add_columns(Activity.created_at, AcademicYear.id.label("year_id")).order_by(None)
+    if after is not None:
+        try:
+            year, stamp, activity = after.split("/")
+            moment = datetime.fromisoformat(stamp)
+            if moment.tzinfo is None:
+                raise ValueError
+            query = query.where(AcademicYear.id == UUID(year), tuple_(Activity.created_at, Activity.id) < (moment, UUID(activity)))
+        except ValueError as exc:
+            raise ActivityError(422, "Invalid pagination cursor.") from exc
+    rows = db.execute(query.order_by(Activity.created_at.desc(), Activity.id.desc()).limit(limit + 1)).mappings().all()
+    cursor = None
+    if len(rows) > limit:
+        row = rows[limit - 1]
+        cursor = f"{row.year_id}/{row.created_at.isoformat()}/{row.activity_id}"
+    return HistoricalActivityPage(items=[PublishedActivity.model_validate(row) for row in rows[:limit]], next_cursor=cursor)
+
+
+def _publication_page(db: Session, query: Select, limit: int, after: str | None) -> HistoricalActivityPage:
     if after is not None:
         query = query.where(tuple_(ActivityRevision.activity_date, ActivityRevision.id) < tuple_(*_cursor_key(after)))
     rows = db.execute(query.limit(limit + 1)).mappings().all()
