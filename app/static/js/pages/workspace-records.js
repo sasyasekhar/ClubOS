@@ -270,7 +270,7 @@ export async function applicationsPage(ctx) {
   if(ctx.role==="SCHOOL_ADMIN") {
     if(!query.has("club")) {
       const clubs=await request(withCursor("/workspace/club-requests?rollover_only=true"));
-      paged(section("Carried-forward clubs"),clubs,(p,c)=>record(p,c.name,readable(c.status)).append(
+      paged(section("Clubs and representative applications"),clubs,(p,c)=>record(p,c.name,readable(c.status)).append(
         link("Review applications",pageURL("applications",{club:c.id}))));
       return;
     }
@@ -280,6 +280,7 @@ export async function applicationsPage(ctx) {
       if(a.can_review) review(row,url+"/"+a.id+"/review",a.applicant_name,"SELECTED",{},value=>value!=="SELECTED" || a.can_select);
     });
   } else {
+    document.querySelector("#main-content > h1").textContent="Become a club representative";
     if(!query.has("application")) paged(section("Available positions"),await request(withCursor("/clubs/available-representative-positions")),(p,item)=>{
       const row=record(p,item.name,item.description);
       mutation(row,"Apply to represent club",{url:"/clubs/"+item.club_id+"/representative-applications",confirm:"Apply to represent "+item.name+"?",replay:true});

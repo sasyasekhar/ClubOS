@@ -318,3 +318,11 @@ test("sign out preserves a dirty activity when autosave fails and the author can
   await page.reload();
   await expect(title).toHaveValue("Field observations before sign out");
 });
+
+test("an unknown browser page provides a path back to the workspace",async({page})=>{
+  const response=await page.goto("/missing-workspace-page");
+  expect(response.status()).toBe(404);
+  await expect(page.getByRole("heading",{name:"Page not found"})).toBeVisible();
+  await page.getByRole("link",{name:"Open workspace"}).click();
+  await expect(page).toHaveURL(/\/login\?expired=1$/);
+});

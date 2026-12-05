@@ -3,6 +3,8 @@ import logging
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -35,6 +37,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(RequestSecurityMiddleware)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    if (exc.status_code == 404 and request.method == "GET"
+            and "text/html" in request.headers.get("accept", "")):
+        return pages.templates.TemplateResponse(request, "errors/not-found.html", {},
+                                               status_code=404, headers=pages.HEADERS)
+    return await http_exception_handler(request, exc)
 
 
 @app.exception_handler(RequestValidationError)
