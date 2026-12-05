@@ -31,6 +31,7 @@ def response_for(revision):
         "revision_id": revision.id,
         "revision_number": revision.revision_number,
         "status": revision.status,
+        "edit_version": revision.edit_version,
     }
 
 
@@ -155,6 +156,7 @@ def edit_activity_draft(
         for field, value in values.items():
             setattr(revision, field, value)
 
+        revision.edit_version += 1
         db.add(AuditLog(
             actor_account_id=student.id,
             action="ACTIVITY_DRAFT_UPDATED",
@@ -191,6 +193,12 @@ def submit_activity_draft(
         if revision.status != ActivityRevisionStatus.DRAFT:
             raise ActivityError(409, "Revision cannot be submitted.")
 
+        from pydantic import ValidationError
+        try:
+            ActivityDraftCreate(title=revision.title, description=revision.description,
+                                activity_date=revision.activity_date, category=revision.category)
+        except ValidationError as exc:
+            raise ActivityError(422, "Add a title, description and activity date before submitting.") from exc
         revision.status = ActivityRevisionStatus.PENDING
         revision.submitted_at = submitted_at
 
@@ -205,6 +213,34 @@ def submit_activity_draft(
         db.commit()
         return response_for(revision)
 
+    except Exception:
+        db.rollback()
+        raise
+
+
+def autosave_activity(db, student, club_id, activity_id, revision_id, data, key):
+    from uuid import NAMESPACE_URL, uuid5
+    from app.services.operation_receipts import find_receipt, stage_receipt
+    try:
+        revision, year = authorized_revision(db, student, club_id, activity_id, revision_id)
+        require_completion_window_open(db, year, ActivityError)
+        if revision.status != ActivityRevisionStatus.DRAFT:
+            raise ActivityError(409, "This draft is no longer editable.")
+        operation = uuid5(NAMESPACE_URL, f"clubos:autosave:{student.id}:{revision.id}:{key}")
+        payload = data.model_dump(mode="json")
+        if find_receipt(db, operation, "ACTIVITY_AUTOSAVED", payload, ActivityError):
+            if revision.edit_version != data.expected_version + 1:
+                raise ActivityError(409, "This draft has newer changes.")
+            return response_for(revision)
+        if revision.edit_version != data.expected_version:
+            raise ActivityError(409, "This draft was edited elsewhere. Reload before saving more changes.")
+        values = data.model_dump(exclude={"expected_version"})
+        for field, value in values.items():
+            setattr(revision, field, value)
+        revision.edit_version += 1
+        stage_receipt(db, operation, "ACTIVITY_AUTOSAVED", payload)
+        db.commit()
+        return response_for(revision)
     except Exception:
         db.rollback()
         raise

@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from sqlalchemy import and_, select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,8 @@ from app.models.academic_year import AcademicYear
 from app.models.account import Account
 from app.models.audit_log import AuditLog
 from app.models.club import Club
-from app.models.enums import AcademicYearStatus, AccountType, ClubStatus
+from app.models.club_membership import ClubMembership
+from app.models.enums import AcademicYearStatus, AccountType, ClubStatus, ClubRole, MembershipStatus
 from app.models.representative_application import RepresentativeApplication, RepresentativeApplicationStatus
 from app.models.school import School
 from app.models.school_admin import SchoolAdmin
@@ -102,6 +103,8 @@ def _selected_applicant_query(school_id, club_id):
         RepresentativeApplication.school_id == school_id,
         RepresentativeApplication.club_id == club_id,
         RepresentativeApplication.status == RepresentativeApplicationStatus.SELECTED,
+        RepresentativeApplication.generation == (Club.representative_generation if not isinstance(club_id, UUID)
+            else select(Club.representative_generation).where(Club.id == club_id).scalar_subquery()),
     )
 
 
@@ -112,7 +115,7 @@ def selected_representative_account_id(db: Session, club: Club) -> UUID | None:
 
 def _lock_rollover_club(db: Session, school_id: UUID, club_id: UUID) -> tuple[Club, AcademicYear]:
     locked = lock_club_for_year_write(db, school_id, club_id)
-    if locked is None or locked[0].rolled_over_from_club_id is None:
+    if locked is None or (locked[0].rolled_over_from_club_id is None and locked[0].status != ClubStatus.ACTIVE):
         raise ClubRequestError(404, "Carried-forward club not found.")
     return locked
 
@@ -138,6 +141,7 @@ def list_representative_positions(
             RepresentativeApplication.school_id == school_id,
             RepresentativeApplication.club_id == Club.id,
             RepresentativeApplication.applicant_account_id == student.id,
+            RepresentativeApplication.generation == Club.representative_generation,
         ).exists()
         expired = expired_completion_window(AcademicYear.id)
         query = (
@@ -148,8 +152,8 @@ def list_representative_positions(
             .where(
                 Club.school_id == school_id,
                 AcademicYear.status == AcademicYearStatus.ACTIVE,
-                Club.status == ClubStatus.PENDING,
-                Club.rolled_over_from_club_id.is_not(None),
+                or_(Club.status == ClubStatus.ACTIVE, and_(Club.status == ClubStatus.PENDING, Club.rolled_over_from_club_id.is_not(None))),
+                ~current_student_position(),
                 ~_selected_applicant_query(school_id, Club.id).exists(),
                 ~already_applied,
                 ~expired,
@@ -192,14 +196,14 @@ def list_club_representative_applications(
     with _application_operation(db):
         school_id = _admin_school(db, admin)
         club = db.scalar(select(Club).where(
-            Club.id == club_id, Club.school_id == school_id, Club.rolled_over_from_club_id.is_not(None),
+            Club.id == club_id, Club.school_id == school_id,
         ))
         if club is None:
             raise ClubRequestError(404, "Carried-forward club not found.")
 
         writable = db.scalar(select(AcademicYear.id).where(AcademicYear.id == club.academic_year_id,
             AcademicYear.status == AcademicYearStatus.ACTIVE, ~expired_completion_window(AcademicYear.id))) is not None
-        vacant = club.status == ClubStatus.PENDING and selected_representative_account_id(db, club) is None
+        vacant = position_vacant(db, club)
         query = (
             select(RepresentativeApplication, Account.full_name, Account.is_active, Account.account_type)
             .join(Account, and_(
@@ -214,8 +218,8 @@ def list_club_representative_applications(
         items = [
             RepresentativeApplicantResponse(
                 **ReviewedRepresentativeApplicationResponse.model_validate(application).model_dump(),
-                applicant_name=name, can_review=writable and application.status == RepresentativeApplicationStatus.PENDING,
-                can_select=writable and vacant and active and role == AccountType.STUDENT and application.status == RepresentativeApplicationStatus.PENDING,
+                applicant_name=name, can_review=writable and application.generation == club.representative_generation and application.status == RepresentativeApplicationStatus.PENDING,
+                can_select=writable and vacant and application.generation == club.representative_generation and active and role == AccountType.STUDENT and application.status == RepresentativeApplicationStatus.PENDING,
             )
             for application, name, active, role in rows[:limit]
         ]
@@ -235,6 +239,7 @@ def apply_for_representative_position(
             RepresentativeApplication.school_id == school_id,
             RepresentativeApplication.club_id == club.id,
             RepresentativeApplication.applicant_account_id == student.id,
+            RepresentativeApplication.generation == club.representative_generation,
         ).execution_options(populate_existing=True))
         if existing is not None:
             if existing.id != application_id:
@@ -243,7 +248,7 @@ def apply_for_representative_position(
 
         if year.status != AcademicYearStatus.ACTIVE:
             raise ClubRequestError(409, "Academic year is not active.")
-        if club.status != ClubStatus.PENDING or selected_representative_account_id(db, club) is not None:
+        if not position_vacant(db, club):
             raise ClubRequestError(409, "This club is not accepting representative applications.")
         if not _active_applicant(db, school_id, student.id):
             raise ClubRequestError(403, "Permission denied.")
@@ -256,6 +261,7 @@ def apply_for_representative_position(
             applicant_account_id=student.id,
             status=RepresentativeApplicationStatus.PENDING,
             submitted_at=submitted_at,
+            generation=club.representative_generation,
         )
         db.add_all([application, AuditLog(
             actor_account_id=student.id,
@@ -297,15 +303,18 @@ def review_representative_application(
             raise ClubRequestError(409, IDEMPOTENCY_CONFLICT)
         if year.status != AcademicYearStatus.ACTIVE:
             raise ClubRequestError(409, "Academic year is not active.")
-        if application.status != RepresentativeApplicationStatus.PENDING:
+        if application.generation != club.representative_generation or application.status != RepresentativeApplicationStatus.PENDING:
             raise ClubRequestError(409, "This application has already been reviewed.")
         if data.decision == RepresentativeApplicationStatus.SELECTED:
-            if club.status != ClubStatus.PENDING or selected_representative_account_id(db, club) is not None:
+            if not position_vacant(db, club):
                 raise ClubRequestError(409, POSITION_FILLED)
             if not _active_applicant(db, school_id, application.applicant_account_id):
                 raise ClubRequestError(409, "The applicant is no longer an eligible student.")
         reviewed_at = require_completion_window_open(db, year, ClubRequestError)
 
+        if data.decision == RepresentativeApplicationStatus.SELECTED and club.status == ClubStatus.ACTIVE:
+            db.add(ClubMembership(club_id=club.id, account_id=application.applicant_account_id,
+                role=ClubRole.STUDENT_REP, status=MembershipStatus.ACTIVE, start_date=reviewed_at.date()))
         application.status = data.decision
         application.reviewed_by_account_id = admin.id
         application.reviewed_at = reviewed_at
@@ -321,3 +330,17 @@ def review_representative_application(
             occurred_at=reviewed_at,
         ))
         return ReviewedRepresentativeApplicationResponse.model_validate(application)
+
+
+def current_student_position():
+    return select(ClubMembership.id).where(ClubMembership.club_id == Club.id,
+        ClubMembership.role == ClubRole.STUDENT_REP,
+        ClubMembership.status.in_((MembershipStatus.ACTIVE, MembershipStatus.PENDING))).exists()
+
+
+def position_vacant(db, club):
+    if club.status not in (ClubStatus.PENDING, ClubStatus.ACTIVE):
+        return False
+    if club.status == ClubStatus.PENDING and club.rolled_over_from_club_id is None:
+        return False
+    return not db.scalar(select(current_student_position()).select_from(Club).where(Club.id == club.id)) and selected_representative_account_id(db, club) is None

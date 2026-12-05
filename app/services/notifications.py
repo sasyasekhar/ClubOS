@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     AcademicYear, AcademicYearClosureRequest as Window, Account, Activity, ActivityDeadlineRejection,
     ActivityReview, ActivityRevision as Revision, AuditLog, Club, ClubMembership as Membership,
-    ClubReview, NotificationRead, RepresentativeApplication as Application,
+    ClubReview, TeacherAssistance, NotificationRead, RepresentativeApplication as Application,
 )
 from app.models.enums import AcademicYearStatus, AccountType, ClubRole, ClubStatus, MembershipStatus
 from app.services.academic_year_write_guard import expired_completion_window
@@ -52,6 +52,12 @@ def _membership_audit(query, school):
 
 
 def _student(viewer, school):
+    yield _event("teacher_assistance_outcome", TeacherAssistance.id, TeacherAssistance.resolved_at,
+                 func.concat("/app/club?club=", Club.id), decision=TeacherAssistance.status
+                 ).select_from(TeacherAssistance).join(Club, Club.id == TeacherAssistance.club_id).where(
+                     Club.school_id == school, TeacherAssistance.requested_by == viewer.id,
+                     TeacherAssistance.resolved_at.is_not(None))
+
     representative = _membership(viewer, ClubRole.STUDENT_REP)
     selected = select(Application.id).where(Application.club_id == Club.id, Application.school_id == school,
                        Application.applicant_account_id == viewer.id, Application.status == "SELECTED").exists()
@@ -109,6 +115,17 @@ def _pending_alert(viewer, school):
 
 
 def _admin(viewer, school):
+    yield _event("representative_vacancy", AuditLog.id, AuditLog.occurred_at,
+                 func.concat("/app/club?club=", Club.id), audit=AuditLog.id, priority=0
+                 ).select_from(AuditLog).join(Membership, cast(Membership.id, String) == AuditLog.entity_id
+                 ).join(Club, Club.id == Membership.club_id).where(Club.school_id == school,
+                    AuditLog.action == "ACCOUNT_REPRESENTATIVE_ENDED")
+
+    yield _event("teacher_assistance", TeacherAssistance.id, TeacherAssistance.requested_at,
+                 "/app/teacher-assistance", priority=0).select_from(TeacherAssistance).join(
+                     Club, Club.id == TeacherAssistance.club_id).join(AcademicYear, AcademicYear.id == Club.academic_year_id).where(
+                         Club.school_id == school, AcademicYear.status == "ACTIVE", TeacherAssistance.status == "PENDING")
+
     year_link = func.concat("/app/years?year=", Window.academic_year_id)
     # Each resubmission updates the club and starts a new review task.
     ready_for_activation = select(Application.id).where(

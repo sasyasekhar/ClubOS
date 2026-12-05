@@ -127,12 +127,12 @@ def walk_pages(client, path, headers):
         params["after"] = page["next_cursor"]
 
 
-def test_positions_list_is_bounded_and_school_scoped(client, scenario, positions, applicants):
+def test_positions_list_is_bounded_and_school_scoped(client, scenario, positions, applicants, sources):
     own = list(walk_pages(client, POSITIONS, scenario.auth("student")))
-    assert {item["club_id"] for item in own} == {str(positions[name]) for name in ("closed", "archived", "unselected")}
-    assert len(own) == 3
+    assert {item["club_id"] for item in own} == {str(positions[name]) for name in ("closed", "archived", "unselected")} | {str(sources["current"])}
+    assert len(own) == 4
     assert {item["academic_year_id"] for item in own} == {str(scenario.years["active"])}
-    assert {item["name"] for item in own} == {"closed", "archived", "unselected"}
+    assert {item["name"] for item in own} == {"closed", "archived", "unselected", "current"}
     foreign = list(walk_pages(client, POSITIONS, scenario.auth("other_student")))
     assert [item["club_id"] for item in foreign] == [str(positions["foreign"])]
     for params in ({"limit": 51}, {"limit": 0}, {"after": "invalid"}):
@@ -177,14 +177,14 @@ def test_student_endpoints_require_an_active_student(client, scenario, positions
     assert not closure_audits(scenario, APPLICATION_SUBMITTED)
 
 
-def test_application_rejects_foreign_and_ordinary_clubs_and_requires_key(client, scenario, positions, sources):
+def test_application_accepts_current_vacancies_and_rejects_foreign_clubs(client, scenario, positions, sources):
     unknown = apply(client, scenario, uuid4())
     foreign = apply(client, scenario, positions["foreign"])
     assert unknown.status_code == foreign.status_code == 404
     assert unknown.json() == foreign.json()
-    assert apply(client, scenario, sources["current"]).status_code == 404
+    assert apply(client, scenario, sources["current"]).status_code == 201
     assert client.post(application_path(positions["closed"]), headers=scenario.auth("student")).status_code == 422
-    assert not closure_audits(scenario, APPLICATION_SUBMITTED)
+    assert len(closure_audits(scenario, APPLICATION_SUBMITTED)) == 1
 
 
 def test_assigned_admin_lists_and_selects_applicant_without_resolving_other_applications(client, scenario, positions,

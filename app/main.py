@@ -82,3 +82,9 @@ app.include_router(design.router)
 app.include_router(pages.router)
 app.include_router(workspace.router)
 app.include_router(notifications.router)
+
+from app.routes import teacher_assistance
+app.include_router(teacher_assistance.router)
+
+from app.routes import settings as account_settings
+app.include_router(account_settings.router)

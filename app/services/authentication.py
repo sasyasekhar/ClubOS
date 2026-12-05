@@ -35,6 +35,7 @@ def authenticate_account(
             )
         )
         .limit(2)
+        .with_for_update(read=True)
     ).all()
 
     if len(accounts) != 1:

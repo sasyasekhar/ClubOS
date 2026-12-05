@@ -11,10 +11,10 @@ HEADERS = {
     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
 }
 PAGES = {
-    "overview": "Overview", "clubs": "Clubs", "club": "Club details", "activities": "Activities",
-    "revision": "Activity revision", "published": "Published activities", "invitations": "Teacher invitations",
+    "overview": "Overview", "settings": "Settings", "clubs": "Clubs", "club": "Club details", "activities": "Activities",
+    "revision": "Activity revision", "new-activity": "New activity", "published": "Published activities", "invitations": "Teacher invitations",
     "applications": "Representative applications", "history": "Academic year history", "years": "Academic years",
-    "notifications": "Notifications", "impersonation": "Impersonation",
+    "notifications": "Notifications", "teacher-assistance": "Teacher support", "impersonation": "Impersonation",
 }
 LEGAL = {"terms": "Terms of Service", "privacy": "Privacy Policy", "school-terms": "School terms"}
 

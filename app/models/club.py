@@ -69,6 +69,8 @@ class Club(Base):
         ),
     )
 
+    representative_generation: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
+
     id: Mapped[uuid.UUID] = mapped_column(
         primary_key=True,
         default=uuid.uuid4,

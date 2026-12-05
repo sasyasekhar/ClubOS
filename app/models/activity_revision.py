@@ -71,6 +71,8 @@ class ActivityRevision(Base):
         nullable=False,
     )
 
+    edit_version: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
+
     revision_number: Mapped[int] = mapped_column(
         nullable=False,
     )

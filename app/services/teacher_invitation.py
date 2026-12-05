@@ -139,6 +139,12 @@ def respond_to_invitation(
                 raise ClubRequestError(403, "Permission denied.")
         require_completion_window_open(db, year, ClubRequestError)
         membership.status = target
+        from app.models.teacher_assistance import TeacherAssistance
+        from app.services.sessions import database_now
+        assistance = db.scalar(select(TeacherAssistance).where(TeacherAssistance.membership_id == membership.id))
+        if assistance:
+            assistance.status = "RESOLVED" if decision == "ACCEPT" else "DECLINED"
+            assistance.resolved_at = database_now(db)
 
         if target == MembershipStatus.DECLINED:
             membership.end_date = date.today()

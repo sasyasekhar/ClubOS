@@ -195,3 +195,28 @@ The OpenAPI schema is served at `/openapi.json`, with API documentation at `/doc
 | `GET` | `/notifications/unread-count` |
 | `POST` | `/notifications/read-all` |
 | `POST` | `/notifications/{key}/read` |
+
+## Workspace refinements
+
+| Page | What to explore |
+| --- | --- |
+| Overview | School-scoped totals, role-specific queues and recent work. The Platform Owner sees aggregate school information. |
+| Clubs | Browse active clubs. During registration, choose an eligible teacher from the school directory or request help. The assigned School Admin can invite a teacher, who can accept or decline. |
+| Applications | Apply to an eligible student representative opening. An administrator can review applicants and select a representative. |
+| Activities → New activity | Choose a represented club and start typing. Incomplete drafts autosave. Submission requires a title, description and date. A conflicting edit prompts the author to reload. |
+| Profile → Settings | Change display name or password. A password change revokes sessions. Student and teacher deactivation requires password confirmation, ends current memberships and retains historical records. |
+| Registration | Open the terms or privacy document in a dialog and close it to return to the registration form. |
+
+The new read endpoints are `GET /workspace/summary`, `/workspace/school-clubs`, `/workspace/teacher-assistance` and `/account/settings`. The existing `GET /workspace/teacher-options` also supports browsing without a search string. The mutation endpoints are:
+
+| Method | Path |
+| --- | --- |
+| POST | `/clubs/{club_id}/activity-drafts` |
+| PUT | `/clubs/{club_id}/activities/{activity_id}/revisions/{revision_id}/autosave` |
+| POST | `/clubs/{club_id}/teacher-assistance` |
+| POST | `/clubs/{club_id}/teacher-assistance/{request_id}` |
+| PATCH | `/account/profile` |
+| POST | `/account/password` |
+| POST | `/account/deletion` |
+
+Apply the four sequential Alembic revisions before running this version. Revision `29a01f8b1001` supports partial drafts and edit versions, `29a01f8b1002` adds teacher assistance, `29a01f8b1003` tracks representative vacancies across successive selections, and `29a01f8b1004` records account deactivation. Deactivation records remain pending erasure policy. Administrative succession, retention periods, backup expiry, and approved registration documents require operator or product-owner decisions before production use.

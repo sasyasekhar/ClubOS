@@ -20,6 +20,7 @@ from app.services.dashboard import get_dashboard_club
 from app.services.activity_drafts import ActivityError
 from app.services.teacher_replacement import available_invitation_action
 from app.models.school import School
+from app.models.teacher_assistance import TeacherAssistance
 from app.routes.auth import PRIVATE_HEADERS, require_auth_context
 from app.security.permissions import require_roles
 from app.services.academic_years import AcademicYearError, require_admin_school
@@ -69,7 +70,8 @@ def club_requests(response: Response, after: UUID | None = None, club_id: UUID |
     if club_id:
         query = query.where(Club.id == club_id)
     if rollover_only:
-        query = query.where(Club.rolled_over_from_club_id.is_not(None))
+        query = query.where(or_(Club.rolled_over_from_club_id.is_not(None), Club.status == ClubStatus.ACTIVE),
+                            Club.academic_year_id.in_(select(AcademicYear.id).where(AcademicYear.status == AcademicYearStatus.ACTIVE)))
     if viewer.account_type == AccountType.SCHOOL_ADMIN:
         rollover = Club.rolled_over_from_club_id.is_not(None)
         selected = _selected_applicant_query(school_id, Club.id).correlate(Club).scalar_subquery()
@@ -94,7 +96,7 @@ def club_requests(response: Response, after: UUID | None = None, club_id: UUID |
 
 
 @router.get("/teacher-options")
-def teacher_options(response: Response, q: str = Query(min_length=1, max_length=100), after: UUID | None = None,
+def teacher_options(response: Response, q: str = Query(default="", max_length=100), after: UUID | None = None,
                     viewer: Account = Depends(require_roles(AccountType.STUDENT, AccountType.SCHOOL_ADMIN)),
                     db: Session = Depends(get_db)):
     response.headers.update(PRIVATE_HEADERS)
@@ -109,7 +111,7 @@ def teacher_options(response: Response, q: str = Query(min_length=1, max_length=
     )
     if after:
         query = query.where(Account.id > after)
-    rows = db.execute(query.order_by(Account.id).limit(21)).mappings().all() if q.strip() else []
+    rows = db.execute(query.order_by(Account.id).limit(21)).mappings().all()
     return {"items": [dict(row) for row in rows[:20]], "next_cursor": rows[19].id if len(rows) > 20 else None}
 
 
@@ -123,11 +125,19 @@ def student_actions(club_id: UUID, response: Response, viewer: Account = Depends
         raise HTTPException(exc.status_code, exc.detail) from exc
     club = db.get(Club, club_id)
     year = db.get(AcademicYear, club.academic_year_id)
-    active = year.status == AcademicYearStatus.ACTIVE
+    active = year.status == AcademicYearStatus.ACTIVE and not db.scalar(select(expired_completion_window(year.id)))
     representative = db.scalar(select(ClubMembership.id).where(
         ClubMembership.club_id == club.id, ClubMembership.account_id == viewer.id,
         ClubMembership.status == MembershipStatus.ACTIVE, ClubMembership.role == ClubRole.STUDENT_REP))
     return {"create_activity": bool(active and representative and club.status == ClubStatus.ACTIVE),
+            "request_teacher": bool(active and club.status in (ClubStatus.ACTIVE, ClubStatus.PENDING)
+                and (representative or (club.status == ClubStatus.PENDING and (
+                    club.created_by == viewer.id or db.scalar(_selected_applicant_query(viewer.school_id, club.id)) == viewer.id)))
+                and not db.scalar(select(ClubMembership.id).where(ClubMembership.club_id == club.id,
+                    ClubMembership.role == ClubRole.TEACHER_REP,
+                    ClubMembership.status.in_((MembershipStatus.PENDING, MembershipStatus.ACTIVE))))
+                and not db.scalar(select(TeacherAssistance.id).where(TeacherAssistance.club_id == club.id,
+                    TeacherAssistance.status.in_(("PENDING", "INVITED"))))),
             "resubmit": active and club.created_by == viewer.id and club.status == ClubStatus.CHANGES_REQUESTED,
             "invite": available_invitation_action(db, viewer, club) if active else None}
 
@@ -177,3 +187,30 @@ def year_details(year_id: UUID, response: Response, admin: Account = Depends(req
     if year is None:
         raise HTTPException(404, "Academic year unavailable.", headers=PRIVATE_HEADERS)
     return dict(year)
+
+
+@router.get("/summary")
+def summary(response: Response, viewer: Account = Depends(require_roles(
+        AccountType.STUDENT, AccountType.TEACHER, AccountType.SCHOOL_ADMIN)), db: Session = Depends(get_db)):
+    from app.services.workspace_summary import summary as school_summary
+    response.headers.update(PRIVATE_HEADERS)
+    if viewer.account_type == AccountType.SCHOOL_ADMIN:
+        try:
+            require_admin_school(db, viewer)
+        except AcademicYearError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
+    return school_summary(db, viewer)
+
+
+@router.get("/school-clubs")
+def school_clubs(response: Response, after: UUID | None = None, q: str = Query(default="", max_length=100),
+                 own_only: bool = False, viewer: Account = Depends(require_roles(
+                     AccountType.STUDENT, AccountType.TEACHER, AccountType.SCHOOL_ADMIN)), db: Session = Depends(get_db)):
+    from app.services.workspace_summary import school_clubs as discover
+    response.headers.update(PRIVATE_HEADERS)
+    if viewer.account_type == AccountType.SCHOOL_ADMIN:
+        try:
+            require_admin_school(db, viewer)
+        except AcademicYearError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
+    return discover(db, viewer, after=after, q=q, own_only=own_only)

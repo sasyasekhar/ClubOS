@@ -119,7 +119,10 @@ def review_club(
             raise ClubRequestError(
                 409, "Club cannot be approved in its current state."
             )
-        if club.rolled_over_from_club_id is not None:
+        from app.models.teacher_assistance import TeacherAssistance
+        needs_acceptance = club.rolled_over_from_club_id is not None or db.scalar(select(TeacherAssistance.id).where(
+            TeacherAssistance.club_id == club.id).limit(1)) is not None
+        if needs_acceptance:
             accepted_teacher = db.scalar(
                 select(Account.id)
                 .join(ClubMembership, ClubMembership.account_id == Account.id)

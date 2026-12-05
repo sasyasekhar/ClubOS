@@ -179,7 +179,7 @@ def authorized_dashboard_revision(
     db: Session, viewer: Account, club_id: UUID, activity_id: UUID, revision_id: UUID,
 ):
     role = _viewer_role(viewer)
-    scope = _club_revisions(viewer, role, *REVISION_FIELDS, ActivityRevision.description).where(
+    scope = _club_revisions(viewer, role, *REVISION_FIELDS, ActivityRevision.description, ActivityRevision.edit_version).where(
         Club.id == club_id, Activity.id == activity_id, ActivityRevision.id == revision_id,
     )
     if viewer.account_type == AccountType.TEACHER:

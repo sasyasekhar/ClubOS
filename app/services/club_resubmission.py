@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.account import Account
 from app.models.school import School
+from app.models.teacher_assistance import TeacherAssistance
 from app.models.club_membership import ClubMembership
 from app.models.audit_log import AuditLog
 from app.models.enums import (
@@ -84,7 +85,7 @@ def resubmit_club(
         )
     )
 
-    if teacher is None:
+    if teacher is None and not data.request_teacher:
         raise ClubRequestError(404, "Selected teacher is not available.")
 
     current_teacher = db.scalar(
@@ -99,11 +100,16 @@ def resubmit_club(
     )
 
     try:
-        require_completion_window_open(db, year, ClubRequestError)
-        if (
+        now = require_completion_window_open(db, year, ClubRequestError)
+        if teacher is not None and (
             current_teacher is None
             or current_teacher.account_id != teacher.id
         ):
+            help_request = db.scalar(select(TeacherAssistance).where(
+                TeacherAssistance.club_id == club.id, TeacherAssistance.status.in_(("PENDING", "INVITED"))))
+            if help_request:
+                help_request.status = "DECLINED"
+                help_request.resolved_at = now
             if current_teacher is not None:
                 current_teacher.status = MembershipStatus.ENDED
                 current_teacher.end_date = date.today()
@@ -117,6 +123,13 @@ def resubmit_club(
                 start_date=date.today(),
             ))
 
+        if data.request_teacher:
+            if current_teacher is not None:
+                raise ClubRequestError(409, "Resolve the current teacher assignment before requesting assistance.")
+            from app.services.teacher_assistance import stage_assistance
+            if not db.scalar(select(TeacherAssistance.id).where(
+                    TeacherAssistance.club_id == club.id, TeacherAssistance.status.in_(("PENDING", "INVITED")))):
+                stage_assistance(db, club, student, uuid5(NAMESPACE_URL, f"clubos:resubmit-help:{event_id}"))
         club.name = data.name
         club.description = data.description
         club.category = data.category
@@ -148,5 +161,5 @@ def resubmit_club(
         "school_id": club.school_id,
         "academic_year_id": club.academic_year_id,
         "status": club.status,
-        "teacher_account_id": teacher.id,
+        "teacher_account_id": teacher.id if teacher else None,
     }

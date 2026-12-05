@@ -14,12 +14,12 @@ test("student submits a draft without category or attachments and a teacher publ
   const data=dataFor(browserName);
   await login(page,data,"student");
   await page.goto("/app/club?club="+data.club);
-  const form=page.getByRole("form",{name:"Create draft"});
+  const form=page.getByRole("form",{name:"New activity"});
   const title="Field notes "+Date.now();
   await form.getByLabel("Title",{exact:true}).fill(title);
   await form.getByLabel("Description").fill("Observations from the club garden.");
   await form.getByLabel("Activity date").fill("2026-11-30");
-  await form.getByRole("button",{name:"Create draft"}).dblclick();
+  await form.getByRole("button",{name:"Save draft"}).dblclick();
   await expect(page).toHaveURL(/\/app\/revision\?/);
   const revision=page.url();
   await page.getByRole("button",{name:"Submit activity"}).click();
@@ -114,9 +114,9 @@ test("desktop and mobile controls retain focus, contrast, rounded edges and safe
   for(const width of [320,390,768,1024,1440]) {
     await page.setViewportSize({width,height:850});
     await page.goto("/app/clubs");
-    await expect(page.getByRole("heading",{name:"Request a club"})).toBeVisible();
+    await page.getByText("Register a new club",{exact:true}).click();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await expect(page.getByRole("link",{name:"View club",exact:true})).toHaveCount(1);
+    await expect(page.getByRole("link",{name:"Manage club",exact:true})).toHaveCount(1);
     const select=page.getByLabel("Teacher",{exact:true});
     const geometry=await select.evaluate(e=>({radius:parseFloat(getComputedStyle(e).borderTopLeftRadius),width:e.clientWidth,form:e.form.clientWidth}));
     expect(geometry.radius).toBe(10);
@@ -179,7 +179,7 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   await expect(page.getByRole("heading",{name:"Completion window ended"})).toBeVisible();
   await page.getByRole("button",{name:"Mark as read",exact:true}).click();
   await expect(page.getByText("0 unread",{exact:true})).toBeVisible();
-  await page.getByRole("link",{name:"View related record"}).click();
+  await page.locator(".row-link").first().click();
   await expect(page.getByRole("heading",{name:"Pending review monitoring"})).toBeVisible();
   await confirmAction(page,"Confirm closure");
   const download=page.waitForEvent("download");
@@ -218,7 +218,7 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   await student.goto("/app/notifications");
   await student.getByRole("button",{name:"Mark all as read"}).click();
   await expect(student.getByText("0 unread",{exact:true})).toBeVisible();
-  await student.getByRole("link",{name:"View related record"}).click();
+  await student.locator(".row-link").first().click();
   await student.getByRole("link",{name:"View club"}).click();
   const invite=student.getByRole("form",{name:"Choose teacher"});
   await invite.getByLabel("Find a teacher by name").fill("Test teacher");
@@ -228,7 +228,7 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   const teacher=await browser.newPage({baseURL});
   await login(teacher,data,"teacher");
   await teacher.goto("/app/notifications");
-  await teacher.getByRole("link",{name:"View related record"}).click();
+  await teacher.locator(".row-link").first().click();
   await teacher.getByLabel("Response",{exact:true}).selectOption("ACCEPT");
   await confirmAction(teacher,"Respond to invitation");
   await page.goto("/app/clubs");
@@ -266,4 +266,55 @@ test("inbox and publication failures offer retry and keep the mobile layout acce
       expect(result.violations.map(v=>v.id)).toEqual([]);
     }
   }
+});
+
+test("legal modal preserves registration fields and keyboard focus",async ({page})=>{
+  await page.goto("/signup/member");
+  await page.getByLabel("School role").selectOption("STUDENT");
+  await page.getByLabel("School code").fill("DEMO-SCHOOL");
+  await page.getByRole("button",{name:"Continue"}).click();
+  await page.getByLabel("Full name").fill("Synthetic Visitor");
+  const terms=page.locator("#register").getByRole("link",{name:"Terms of Service"});
+  await terms.click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("button")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(terms).toBeFocused();
+  await expect(page.getByLabel("Full name")).toHaveValue("Synthetic Visitor");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+});
+
+test("activity editor autosaves incomplete work and settings require deletion confirmation",async({page,browserName})=>{
+  await login(page,dataFor(browserName),"student");
+  await page.goto("/app/activities");
+  await page.getByRole("link",{name:"+ New activity"}).click();
+  await page.getByLabel("Title",{exact:true}).fill("Unfinished field journal");
+  await expect(page.locator(".save-status")).toHaveText("Saved");
+  await page.reload();
+  await expect(page.getByLabel("Title",{exact:true})).toHaveValue("Unfinished field journal");
+  await page.locator("#identity summary").click();
+  await page.getByRole("link",{name:"Settings"}).click();
+  const form=page.getByRole("form",{name:"Confirm account deletion"});
+  await form.getByRole("button",{name:"Deactivate account"}).click();
+  await expect(form.getByLabel("Confirm your password")).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("sign out preserves a dirty activity when autosave fails and the author cancels",async({page,browserName})=>{
+  await login(page,dataFor(browserName),"student");
+  await page.goto("/app/new-activity");
+  const title=page.getByLabel("Title",{exact:true});
+  await page.route("**/activity-drafts",route=>route.fulfill({status:503}));
+  await title.fill("Field observations before sign out");
+  await page.locator("#identity summary").click();
+  await page.getByRole("button",{name:"Sign out"}).click();
+  const dialog=page.getByRole("dialog");
+  await expect(dialog.getByRole("button",{name:"Leave without saving"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(title).toHaveValue("Field observations before sign out");
+  await page.unroute("**/activity-drafts");
+  await page.getByRole("button",{name:"Save draft",exact:true}).click();
+  await expect(page.locator(".save-status")).toHaveText("Saved");
+  await page.reload();
+  await expect(title).toHaveValue("Field observations before sign out");
 });

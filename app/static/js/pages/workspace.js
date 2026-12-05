@@ -1,15 +1,19 @@
+import { accountSettings } from "./account-settings.js";
+import { newActivity, saveBeforeLeaving } from "./activity-editor.js";
+import { memberHome } from "./workspace-home.js";
 import { platformOverview, schoolOverview, notificationInbox, unreadCount } from "./workspace-overview.js";
 import { manageYear } from "./year-management.js";
 import { authFetch, signOut } from "../session.js";
 import { mountAccountSearch } from "../components/account-search.js";
 import { action, button, byId, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
-import { applicationsPage, clubPage, clubsPage, identifier, invitationsPage, publication, revisionPage, revisionRow, teacherPicker, withCursor } from "./workspace-records.js";
+import { teacherAssistancePage, applicationsPage, clubPage, clubsPage, identifier, invitationsPage, publication, revisionPage, revisionRow, teacherPicker, withCursor } from "./workspace-records.js";
 
 const root = document.querySelector(".live-workspace");
 const page = root.dataset.page;
 const contexts = {
+  "teacher-assistance":["Teacher support","users"],
   overview:["Overview","grid"], clubs:["Clubs","school"], activities:["Activities","review"],
-  published:["Published activities","forms"], applications:["Applications","users"], invitations:["Invitations","inbox"],
+  published:["Published activities","forms"], applications:["Representative requests","users"], invitations:["Invitations","inbox"],
   history:["Year history","layers"], notifications:["Notifications","bell"], years:["Academic years","calendar"],
   impersonation:["Impersonation","users"],
 };
@@ -17,9 +21,9 @@ function destinations(ctx) {
   if(ctx.role==="PLATFORM_OWNER") return ["overview"];
   if(ctx.state) return ["overview","clubs","activities","published"];
   const items = {
-    SCHOOL_ADMIN:["overview","clubs","published","applications","years","history","notifications","impersonation"],
+    SCHOOL_ADMIN:["overview","clubs","published","applications","teacher-assistance","years","history","notifications","impersonation"],
     TEACHER:["overview","activities","clubs","published","invitations","history","notifications"],
-    STUDENT:["overview","activities","clubs","published","applications","history","notifications"],
+    STUDENT:["overview","activities","clubs","published","history","notifications"],
   };
   return items[ctx.role] || ["overview"];
 }
@@ -31,7 +35,7 @@ function navLink(key) {
   svg.setAttribute("class","icon"); svg.setAttribute("aria-hidden","true"); svg.setAttribute("width","20");svg.setAttribute("height","20");
   const use=document.createElementNS(svg.namespaceURI,"use");use.setAttribute("href","/static/icons/ui.svg#"+icon);svg.append(use);
   a.append(svg,element("span",label,"rail-label"));
-  if(key===({revision:"activities",club:"clubs"}[page] || page)) a.setAttribute("aria-current","page");
+  if(key===({revision:"activities","new-activity":"activities",club:"clubs"}[page] || page)) a.setAttribute("aria-current","page");
   return a;
 }
 function navigation(ctx) {
@@ -70,6 +74,7 @@ function navigation(ctx) {
 }
 function identity(ctx) {
   const profile=byId("identity");profile.hidden=false;
+  if(!ctx.state) profile.querySelector(".popover").append(link("Settings",pageURL("settings"),"button button--quiet"));
   const details=profile.querySelector(".profile-details");
   details.replaceChildren(element("strong",ctx.name),element("p",readable(ctx.actualRole)));
   if(ctx.school) details.append(element("p",ctx.school));
@@ -79,7 +84,7 @@ function identity(ctx) {
   if(ctx.year) { byId("current-year").hidden=false; byId("current-year").textContent=ctx.year.name; }
   profile.querySelector("[data-sign-out]").onclick=async event=>{
     const trigger=event.currentTarget;trigger.disabled=true;
-    try { await signOut(); location.replace("/login"); }
+    try { if(!await saveBeforeLeaving(trigger)) {trigger.disabled=false;return;} await signOut(); location.replace("/login"); }
     catch { byId("page-status").textContent="Sign out could not be confirmed. Try again."; trigger.disabled=false; }
   };
 }
@@ -175,17 +180,29 @@ async function notificationBadge() {
 }
 async function render(ctx) {
   const allowed=destinations(ctx);
+  if(!ctx.state) allowed.push("settings");
+  if(ctx.role==="STUDENT") allowed.push("applications");
+  if(ctx.role==="STUDENT" && !ctx.state) allowed.push("new-activity");
   if(!allowed.includes(({revision:"activities",club:"clubs"}[page] || page))) throw Object.assign(new Error(),{status:403});
   switch(page) {
+    case "settings": return accountSettings();
     case "overview":
       if(ctx.role==="PLATFORM_OWNER") return platformOverview();
       if(ctx.role==="SCHOOL_ADMIN") return schoolOverview(ctx);
+      return ctx.state ? memberOverview(ctx) : memberHome(ctx);
+    case "new-activity": return newActivity();
+    case "activities":
+      if(ctx.role==="STUDENT" && !ctx.state) {
+        const summary=await request("/workspace/summary");
+        if(summary.writable && summary.totals.represented_clubs)
+          byId("page-body").append(link("+ New activity",pageURL("new-activity"),"button button--primary"));
+      }
       return memberOverview(ctx);
-    case "activities": return memberOverview(ctx);
     case "club": return clubPage(ctx);
     case "clubs": return clubsPage(ctx);
     case "revision": return revisionPage(ctx);
     case "applications": return applicationsPage(ctx);
+    case "teacher-assistance": return teacherAssistancePage();
     case "invitations": return invitationsPage();
     case "published": return publications("Current publications",ctx.state?ctx.prefix+"/published-activities/page":"/activities/published/page");
     case "years": return yearsPage();

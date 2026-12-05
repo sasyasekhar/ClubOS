@@ -139,7 +139,7 @@ def _check_invitation_history(db: Session, club_id: UUID, *, initial: bool) -> N
     )))
     if current is not None:
         raise ClubRequestError(409, "A current teacher invitation exists.")
-    if db.scalar(history.where(ClubMembership.status == MembershipStatus.DECLINED).limit(1)) is None:
+    if db.scalar(history.where(ClubMembership.status.in_((MembershipStatus.DECLINED, MembershipStatus.ENDED))).limit(1)) is None:
         raise ClubRequestError(409, "No declined invitation found.")
 
 
@@ -196,6 +196,10 @@ def _request_teacher_invitation(
             if active_student is None:
                 raise ClubRequestError(403, "Permission denied.")
 
+        from app.models.teacher_assistance import TeacherAssistance
+        if db.scalar(select(TeacherAssistance.id).where(TeacherAssistance.club_id == club.id,
+                TeacherAssistance.status == "PENDING")):
+            raise ClubRequestError(409, "The administrator is handling this teacher request.")
         _check_invitation_history(db, club.id, initial=initial)
         teacher_id = db.scalar(
             select(Account.id).where(

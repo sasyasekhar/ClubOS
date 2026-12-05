@@ -1,3 +1,4 @@
+from app.schemas.activity import ActivityDraftContent, ActivityAutosave
 
 from collections.abc import AsyncGenerator
 from typing import Annotated
@@ -389,3 +390,26 @@ def attachment_download_response(attachment: AttachmentDownload) -> Response:
             "Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}",
         },
     )
+
+
+@router.post("/{club_id}/activity-drafts", response_model=ActivityDraftResponse, status_code=201)
+def create_incomplete_draft(club_id: UUID, payload: "ActivityDraftContent",
+                            idempotency_key: UUID = Header(alias="Idempotency-Key"),
+                            student: Account = Depends(require_roles(AccountType.STUDENT)),
+                            db: Session = Depends(get_db)):
+    try:
+        return create_activity_draft(db, student, club_id, payload, idempotency_key)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
+
+
+@router.put(REVISION_PATH + "/autosave",
+            response_model=ActivityDraftResponse)
+def autosave(club_id: UUID, activity_id: UUID, revision_id: UUID, payload: "ActivityAutosave",
+             idempotency_key: UUID = Header(alias="Idempotency-Key"),
+             student: Account = Depends(require_roles(AccountType.STUDENT)), db: Session = Depends(get_db)):
+    from app.services.activity_workflow import autosave_activity
+    try:
+        return autosave_activity(db, student, club_id, activity_id, revision_id, payload, idempotency_key)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc

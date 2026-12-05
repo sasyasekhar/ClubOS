@@ -1,5 +1,5 @@
 {% extends "layouts/auth.html" %}
-{% from "components/ui.html" import field, button %}
+{% from "components/ui.html" import field, button, dialog %}
 {% block title %}Register · ClubOS{% endblock %}
 {% block scripts %}<script type="module" src="/static/js/pages/public.js"></script>{% endblock %}
 {% block header_actions %}<a href="/signup" class="button button--secondary">Registration choices</a>{% endblock %}
@@ -22,8 +22,10 @@
 {{ field("email","Email","email",required=true,autocomplete="email") }}
 {{ field("password","Password","password",required=true,hint="Use at least 12 characters.",autocomplete="new-password",max_length=128) }}
 <label class="choice"><input id="terms" type="checkbox" required> I accept the Terms of Service.</label>
-<p><a class="text-link" href="/legal/terms" target="_blank" rel="noopener">Terms of Service</a> · <a class="text-link" href="/legal/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
-{% if path == "school" %}<label class="choice"><input id="school-terms" type="checkbox" required> I accept the school terms on behalf of my school.</label><a class="text-link" href="/legal/school-terms" target="_blank" rel="noopener">School terms</a>{% endif %}
+<p><a class="text-link" href="/legal/terms" data-legal-document>Terms of Service</a> · <a class="text-link" href="/legal/privacy" data-legal-document>Privacy Policy</a></p>
+{% if path == "school" %}<label class="choice"><input id="school-terms" type="checkbox" required> I accept the school terms on behalf of my school.</label><a class="text-link" href="/legal/school-terms" data-legal-document>School terms</a>{% endif %}
 <div class="actions"><button type="button" id="back" class="button button--secondary">Back</button>{{ button("Register", type="submit") }}</div>
 </fieldset></form><p id="public-status" class="feedback" role="status"></p>
-</section>{% endblock %}
+</section>
+{% call dialog("legal-document-dialog","Legal document",cancel="Close") %}<div class="legal-document" tabindex="0"></div>{% endcall %}
+{% endblock %}

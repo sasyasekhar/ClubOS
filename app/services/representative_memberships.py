@@ -103,6 +103,8 @@ def end_representative(
 
     try:
         require_completion_window_open(db, year, ClubRequestError)
+        if membership.role == ClubRole.STUDENT_REP:
+            club.representative_generation += 1
         membership.status = MembershipStatus.ENDED
         membership.end_date = datetime.now(timezone.utc).date()
 
@@ -177,8 +179,14 @@ def rejoin_representative(
 
     if old.role == ClubRole.STUDENT_REP:
         student_id = club.created_by
-        if club.rolled_over_from_club_id is not None:
+        if club.rolled_over_from_club_id is not None or club.representative_generation:
+            from app.models.representative_application import RepresentativeApplication
             student_id = selected_representative_account_id(db, club)
+            if student_id is None:
+                student_id = db.scalar(select(RepresentativeApplication.applicant_account_id).where(
+                    RepresentativeApplication.club_id == club.id, RepresentativeApplication.status == "SELECTED",
+                    RepresentativeApplication.applicant_account_id == old.account_id
+                ).order_by(RepresentativeApplication.generation.desc()).limit(1)) or club.created_by
         if account.account_type != AccountType.STUDENT or account.id != student_id:
             raise ClubRequestError(409, "Student is not eligible.")
         new_status = MembershipStatus.ACTIVE

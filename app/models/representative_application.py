@@ -40,7 +40,7 @@ class RepresentativeApplication(Base):
             ["school_id", "reviewed_by_account_id"], ["accounts.school_id", "accounts.id"],
             name="fk_representative_application_reviewer_school",
         ),
-        UniqueConstraint("club_id", "applicant_account_id", name="uq_representative_application_club_applicant"),
+        UniqueConstraint("club_id", "applicant_account_id", "generation", name="uq_representative_application_club_applicant"),
         UniqueConstraint("review_operation_id", name="uq_representative_application_review_operation"),
         CheckConstraint(
             """(status = 'PENDING' AND reviewed_by_account_id IS NULL AND reviewed_at IS NULL
@@ -51,12 +51,14 @@ class RepresentativeApplication(Base):
             name="ck_representative_application_review",
         ),
         Index(
-            "uq_one_selected_representative_application_per_club", "club_id", unique=True,
+            "uq_one_selected_representative_application_per_club", "club_id", "generation", unique=True,
             postgresql_where=text("status = 'SELECTED'"),
         ),
         Index("ix_representative_applications_school_club", "school_id", "club_id", "id"),
         Index("ix_representative_applications_school_applicant", "school_id", "applicant_account_id", "id"),
     )
+
+    generation: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     school_id: Mapped[UUID]

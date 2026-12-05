@@ -21,7 +21,16 @@ class ClubRegistrationRequest(BaseModel):
     name: ClubName
     description: str | None = Field(default=None, max_length=5000)
     category: Category
-    teacher_account_id: UUID
+    teacher_account_id: UUID | None = None
+
+
+    request_teacher: bool = False
+
+    @model_validator(mode="after")
+    def teacher_choice(self):
+        if self.request_teacher == (self.teacher_account_id is not None):
+            raise ValueError("Choose a teacher or request administrator assistance.")
+        return self
 
 
 class ClubRegistrationResponse(BaseModel):
@@ -29,7 +38,7 @@ class ClubRegistrationResponse(BaseModel):
     school_id: UUID
     academic_year_id: UUID
     status: ClubStatus
-    teacher_account_id: UUID
+    teacher_account_id: UUID | None = None
 
 
 class ClubReviewRequest(BaseModel):

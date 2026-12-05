@@ -296,6 +296,9 @@ def authentication_context(
     observed_impersonation_id = _observed_impersonation_id(db, cookie_token, tab_key)
     parent = find_session(db, cookie_token, tab_key)
     account = db.get(Account, parent.account_id, populate_existing=True)
+    if account is not None and account.account_type != AccountType.SCHOOL_ADMIN:
+        account = db.scalar(select(Account).where(Account.id == parent.account_id)
+                            .with_for_update(read=True).execution_options(populate_existing=True))
     if not _account_can_authenticate(db, account):
         _expire_bound_impersonation(db, parent, "ADMIN_AUTHORIZATION_LOST")
         raise InvalidSession()
@@ -382,5 +385,7 @@ def revoke_session(db: Session, cookie_token: str | None, tab_key: str | None) -
 
     if parent.revoked_at is None:
         parent.revoked_at = database_now(db)
+        db.add(AuditLog(actor_account_id=parent.account_id, action="ACCOUNT_LOGGED_OUT",
+            entity_type="auth_session", entity_id=str(parent.id), occurred_at=parent.revoked_at))
     db.commit()
 

@@ -81,6 +81,7 @@ class ActivityReviewHistoryEntry(BaseModel):
 
 
 class DashboardRevisionDetail(DashboardRevision):
+    edit_version: int = 0
     description: str | None
     attachments: DashboardPage[ActivityAttachmentResponse]
     reviews: DashboardPage[ActivityReviewHistoryEntry]

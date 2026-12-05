@@ -52,6 +52,9 @@ def existing_request(db, club, student, data):
         .limit(1)
     )
 
+    from app.models.teacher_assistance import TeacherAssistance
+    if db.get(TeacherAssistance, uuid5(NAMESPACE_URL, f"clubos:registration-help:{club.id}")):
+        original_teacher = None
     if (
         club.created_by != student.id
         or club.school_id != student.school_id
@@ -118,7 +121,7 @@ def register_club(
             Account.is_active.is_(True),
         )
     )
-    if teacher is None:
+    if teacher is None and not data.request_teacher:
         raise ClubRequestError(
             404, "Selected teacher is not available."
         )
@@ -136,25 +139,28 @@ def register_club(
 
     # Teacher selection is pending until the later
     # representative invitation/acceptance workflow.
-    membership = ClubMembership(
-        club_id=club_id,
-        account_id=teacher.id,
-        role=ClubRole.TEACHER_REP,
-        status=MembershipStatus.PENDING,
-        start_date=date.today(),
-    )
+    membership = None
+    if teacher is not None:
+        membership = ClubMembership(club_id=club_id, account_id=teacher.id,
+            role=ClubRole.TEACHER_REP, status=MembershipStatus.PENDING, start_date=date.today())
 
     audit = AuditLog(
         actor_account_id=student.id,
         action="CLUB_REGISTRATION_REQUESTED",
         entity_type="club",
         entity_id=str(club_id),
-        details={"teacher_account_id": str(teacher.id)},
+        details={"teacher_account_id": str(teacher.id) if teacher else None},
     )
 
     try:
         require_completion_window_open(db, year, ClubRequestError)
-        db.add_all([club, membership, audit])
+        db.add_all([club, audit])
+        db.flush()
+        if membership:
+            db.add(membership)
+        else:
+            from app.services.teacher_assistance import stage_assistance
+            stage_assistance(db, club, student, uuid5(NAMESPACE_URL, f"clubos:registration-help:{club.id}"))
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -171,4 +177,4 @@ def register_club(
         db.rollback()
         raise
 
-    return response_for(club, teacher.id)
+    return response_for(club, teacher.id if teacher else None)

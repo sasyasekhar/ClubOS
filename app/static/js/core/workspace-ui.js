@@ -48,7 +48,7 @@ export async function request(url, options = {}) {
 }
 export function paged(parent, data, render, cursor = "after") {
   const rows = Array.isArray(data) ? data : data.items;
-  if (!rows.length) parent.append(element("p","No records to show."));
+  if (!rows.length) parent.append(element("p","You’re all caught up.","empty-state"));
   for (const item of rows) render(parent,item);
   if (data.next_cursor) {
     const params = new URLSearchParams(location.search);
@@ -82,7 +82,7 @@ export function formFor(parent, title) {
   parent.append(form); return form;
 }
 
-function ask(copy, label, trigger) {
+export function ask(copy, label, trigger) {
   const dialog = byId("confirm-operation");
   byId("confirmation-copy").textContent = copy;
   const confirm = dialog.querySelector("[data-confirm]");

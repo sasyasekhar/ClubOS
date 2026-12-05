@@ -26,11 +26,12 @@ CleanCategory = Annotated[
 class ActivityDraftCreate(BaseModel):
     title: CleanTitle
     activity_date: date
-    description: str = Field(min_length=1, max_length=10000)
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)]
     category: CleanCategory | None = None
 
 
 class ActivityDraftResponse(BaseModel):
+    edit_version: int = 0
     activity_id: UUID
     revision_id: UUID
     revision_number: int
@@ -102,3 +103,16 @@ class PublishedActivity(BaseModel):
     description: str
     category: str | None
     activity_date: date
+
+
+class ActivityDraftContent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, max_length=200)
+    activity_date: date | None = None
+    description: str | None = Field(default=None, max_length=10000)
+    category: str | None = Field(default=None, max_length=100)
+
+
+class ActivityAutosave(ActivityDraftContent):
+    expected_version: int = Field(ge=0)
