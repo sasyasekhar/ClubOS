@@ -40,7 +40,8 @@ def summary(db, viewer):
         totals["teacher_assistance"] = count(select(func.count()).select_from(TeacherAssistance).join(Club).where(
             *scope, TeacherAssistance.status == "PENDING"))
         totals["applications"] = count(select(func.count()).select_from(RepresentativeApplication).join(Club).where(
-            *scope, RepresentativeApplication.status == "PENDING"))
+            *scope, RepresentativeApplication.status == "PENDING",
+            RepresentativeApplication.generation == Club.representative_generation))
     recent = []
     if viewer.account_type == AccountType.SCHOOL_ADMIN:
         from app.models import AuditLog

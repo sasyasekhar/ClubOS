@@ -60,6 +60,7 @@ def _student(viewer, school):
 
     representative = _membership(viewer, ClubRole.STUDENT_REP)
     selected = select(Application.id).where(Application.club_id == Club.id, Application.school_id == school,
+                       Application.generation == Club.representative_generation,
                        Application.applicant_account_id == viewer.id, Application.status == "SELECTED").exists()
     own_club = or_(Club.created_by == viewer.id, selected)
     club_link = func.concat("/app/club?club=", Club.id)
@@ -130,6 +131,7 @@ def _admin(viewer, school):
     # Each resubmission updates the club and starts a new review task.
     ready_for_activation = select(Application.id).where(
         Application.club_id == Club.id, Application.school_id == school, Application.status == "SELECTED",
+        Application.generation == Club.representative_generation,
     ).exists() & eligible_active_teacher_exists()
     submission = func.concat(Club.id, ".", func.extract("epoch", Club.updated_at))
     yield _event("club_request", submission, Club.updated_at, func.concat("/app/clubs?club=", Club.id), priority=0
@@ -140,6 +142,7 @@ def _admin(viewer, school):
                  func.concat("/app/applications?club=", Club.id), priority=0
                  ).select_from(Application).join(Club, Club.id == Application.club_id).join(AcademicYear, AcademicYear.id == Club.academic_year_id
                  ).where(Application.school_id == school, Application.status == "PENDING", AcademicYear.status == "ACTIVE",
+                         Application.generation == Club.representative_generation,
                          ~expired_completion_window(AcademicYear.id))
     for kind, expired in (("closure_request", False), ("window_expired", True)):
         moment = Window.completion_deadline_at if expired else Window.requested_at

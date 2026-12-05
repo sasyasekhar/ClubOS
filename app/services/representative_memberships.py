@@ -62,6 +62,14 @@ def lock_admin_club(db: Session, admin: Account, club_id: UUID):
     return locked
 
 
+def close_membership(club, membership, ended_on):
+    """Apply a membership ending after the caller has authorized and locked the club."""
+    if membership.role == ClubRole.STUDENT_REP:
+        club.representative_generation += 1
+    membership.status = MembershipStatus.ENDED
+    membership.end_date = ended_on
+
+
 def end_representative(
     db: Session,
     admin: Account,
@@ -103,10 +111,7 @@ def end_representative(
 
     try:
         require_completion_window_open(db, year, ClubRequestError)
-        if membership.role == ClubRole.STUDENT_REP:
-            club.representative_generation += 1
-        membership.status = MembershipStatus.ENDED
-        membership.end_date = datetime.now(timezone.utc).date()
+        close_membership(club, membership, datetime.now(timezone.utc).date())
 
         stage_receipt(db, event_id, action, reason)
         db.add(AuditLog(

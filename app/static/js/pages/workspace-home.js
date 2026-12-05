@@ -4,14 +4,15 @@ import {publication, revisionRow} from "./workspace-records.js";
 import {notificationRows} from "./workspace-overview.js";
 
 export async function memberHome(ctx) {
+  const cursor=new URLSearchParams(location.search).get("after");
   const [summary, clubs, dashboard, notices] = await Promise.all([
-    request("/workspace/summary"), request("/workspace/school-clubs?own_only=true"),
+    request("/workspace/summary"), request("/workspace/school-clubs?own_only=true"+(cursor?"&after="+encodeURIComponent(cursor):"")),
     request("/dashboard"), request("/notifications?limit=5"),
   ]);
   const root = document.getElementById("page-body");
   const intro = element("div", null, "section-heading");
   intro.append(element("p", "Welcome, " + ctx.name.split(" ")[0] + "."));
-  if (ctx.role === "STUDENT" && summary.writable && summary.totals.represented_clubs)
+  if (ctx.role === "STUDENT" && !ctx.state && summary.writable && summary.totals.represented_clubs)
     intro.append(link("+ New activity", pageURL("new-activity"), "button button--primary"));
   root.append(intro);
   metrics(root, [["Your clubs",summary.totals.represented_clubs],["School clubs",summary.totals.active_clubs],
@@ -42,7 +43,7 @@ export async function memberHome(ctx) {
   if(ctx.role==="STUDENT"){
     const actions=element("div",null,"actions"); intro.append(actions);
     actions.append(link("Explore clubs",pageURL("clubs",{view:"explore"})));
-    if(summary.writable) actions.append(link("Register club",pageURL("clubs",{view:"register"})),
+    if(summary.writable && !ctx.state) actions.append(link("Register club",pageURL("clubs",{view:"register"})),
       link("Become a representative",pageURL("clubs",{view:"represent"})));
   }
 }

@@ -17,6 +17,7 @@ from app.models.enums import AccountType, AcademicYearStatus, ClubRole, Membersh
 from app.models.representative_application import RepresentativeApplication, RepresentativeApplicationStatus
 from app.routes.auth import PRIVATE_HEADERS, require_auth_context
 from app.security.password import hash_password, verify_password
+from app.services.representative_memberships import close_membership
 from app.services.sessions import AuthenticationContext, database_now, finish_impersonation
 
 router = APIRouter(prefix="/account", tags=["Account settings"])
@@ -133,7 +134,7 @@ def deactivate(payload: DeletionRequest, idempotency_key: UUID = Header(alias="I
                     RepresentativeApplication.applicant_account_id == account.id,
                     RepresentativeApplication.generation == club.representative_generation,
                     RepresentativeApplication.status == RepresentativeApplicationStatus.SELECTED))
-                if selected or any(member.role == ClubRole.STUDENT_REP for member in memberships):
+                if selected and not any(member.role == ClubRole.STUDENT_REP for member in memberships):
                     club.representative_generation += 1
                 for membership in memberships:
                     if membership.role == ClubRole.TEACHER_REP:
@@ -142,8 +143,7 @@ def deactivate(payload: DeletionRequest, idempotency_key: UUID = Header(alias="I
                         if assistance:
                             assistance.status = "DECLINED"
                             assistance.resolved_at = now
-                    membership.status = MembershipStatus.ENDED
-                    membership.end_date = now.date()
+                    close_membership(club, membership, now.date())
                     db.add(AuditLog(actor_account_id=account.id, action="ACCOUNT_REPRESENTATIVE_ENDED",
                         entity_type="club_membership", entity_id=str(membership.id), details={"club_id":str(club.id)},
                         occurred_at=now))

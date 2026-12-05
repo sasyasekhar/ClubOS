@@ -177,3 +177,22 @@ def test_impersonation_cannot_change_or_delete_target_and_logout_terminates(clie
     with SessionLocal() as db:
         actions = set(db.scalars(select(AuditLog.action).where(AuditLog.actor_account_id == scenario.accounts["admin"])))
         assert {"IMPERSONATION_ENDED","ACCOUNT_LOGGED_OUT"} <= actions
+
+
+def test_current_vacancy_requires_admin_selection_after_deactivation(client, scenario, applicants):
+    with SessionLocal.begin() as db:
+        club, _, _ = add_activity(db, scenario, Status.APPROVED)
+    assert client.post("/account/deletion",headers=headers(scenario),
+        json={"password":PASSWORD,"confirm":True}).status_code == 200
+    positions = client.get("/clubs/available-representative-positions",headers=scenario.auth("second_student")).json()
+    assert str(club) in [row["club_id"] for row in positions["items"]]
+    submitted = apply(client,scenario,club,actor="second_student")
+    assert submitted.status_code == 201, submitted.text
+    def membership_status():
+        with SessionLocal() as db:
+            return db.scalar(select(ClubMembership.status).where(ClubMembership.club_id == club,
+                ClubMembership.account_id == scenario.accounts["second_student"]))
+    assert membership_status() is None
+    selected = review_application(client,scenario,club,submitted.json()["id"])
+    assert selected.status_code == 200, selected.text
+    assert membership_status() == MembershipStatus.ACTIVE
