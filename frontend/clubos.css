@@ -231,6 +231,11 @@
   .auth-shell { width: min(100%, 73rem); margin-inline: auto; padding-inline: clamp(.75rem, 4vw, 3rem); }
   .auth-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; padding-block: 1rem; border-bottom: 1px solid var(--color-border); }
   .auth-grid { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 26rem); align-items: center; justify-content: center; gap: clamp(2rem, 7vw, 7rem); padding-block: clamp(2rem, 7vh, 5rem); }
+  .signup-grid { grid-template-columns: minmax(0, 1fr) minmax(0, min(42%, 26rem)); gap: clamp(1.5rem, 5vw, 5rem); }
+  .signup-choice { padding-block: .5rem; justify-items: start; }
+  .signup-choice h2 { font-size: 1.125rem; }
+  .signup-login { border-top: 1px solid var(--color-border); }
+  .signup-grid #public-status:empty { display: none; }
   .auth-panel { border-top: 3px solid var(--color-primary); }
   .auth-panel form > .button { width: 100%; }
   .auth-alt { border-top: 1px solid var(--color-border); padding-top: .5rem; }
@@ -251,6 +256,7 @@
   }
   @media (max-width: 47.99rem) {
     .auth-grid { grid-template-columns: minmax(0, 26rem); }
+    .signup-grid { grid-template-columns: minmax(0, 1fr); padding-block: 1.5rem; }
     .auth-art { display: none; }
   }
   @media (max-width: 37.99rem) {
@@ -394,8 +400,12 @@
 .editor textarea { min-height: 150px; }
 .editor .save-status { font-size: .85rem; color: var(--color-muted); min-height: 1.5em; }
 .editor .actions { position: sticky; bottom: 0; padding-block: .75rem; background: var(--color-surface); }
-.legal-dialog { width: min(720px, calc(100vw - 2rem)); }
-.legal-document { max-height: 60vh; overflow-y: auto; padding: .5rem; white-space: pre-wrap; }
+.legal-dialog { width: min(45rem, calc(100vw - 2rem)); }
+.legal-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 1rem; }
+.legal-document { overflow-y: auto; overscroll-behavior: contain; padding: .5rem; overflow-wrap: anywhere; }
+.legal-document p { white-space: pre-wrap; }
+.registration-legal-links { gap: .25rem 1.25rem; padding-block: .25rem; }
+
 .danger-zone { border-color: #B42318; margin-top: 1.5rem; }
 .button--danger { background: #B42318; border-color: #B42318; color: #FFF9EE; }
 .button--danger:hover { background: #8D2118; }

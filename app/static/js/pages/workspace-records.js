@@ -203,7 +203,7 @@ export async function clubsPage(ctx) {
       mutation(card,"Apply to represent club",{url:"/clubs/"+c.club_id+"/representative-applications",replay:true,
         confirm:"Apply to represent "+c.name+"?"});
     },"positions_after");
-    const applications=disclosure(root,"Your representative requests");
+    const applications=disclosure(root,"Your representative requests",query.get("view")==="applications");
     const applied=await request(withCursor("/clubs/my-representative-applications","applications_after"));
     paged(applications,applied,(p,a)=>record(p,"Representative request",readable(a.status)+(a.review_comments?" · "+a.review_comments:""))
       .append(link("View club",pageURL("club",{club:a.club_id}))),"applications_after");

@@ -20,11 +20,12 @@ def seed():
     with SessionLocal.begin() as db:
         for browser in ("chromium", "firefox", "webkit"):
             fixtures[browser] = seed_school(db, lifecycle=False)
+            fixtures[browser]["without_membership"] = seed_school(db, lifecycle=False, represented=False)
             fixtures[browser]["lifecycle"] = seed_school(db, lifecycle=True)
     return fixtures
 
 
-def seed_school(db, *, lifecycle):
+def seed_school(db, *, lifecycle, represented=True):
     ident = uuid4().hex[:12]
     secret = uuid4().hex
     school = School(name="Test school " + ident, school_code="CLB-" + ident)
@@ -48,6 +49,8 @@ def seed_school(db, *, lifecycle):
     db.add(club)
     db.flush()
     for label, role in (("student", ClubRole.STUDENT_REP), ("teacher", ClubRole.TEACHER_REP)):
+        if label == "student" and not represented:
+            continue
         db.add(ClubMembership(club_id=club.id, account_id=users[label].id, role=role,
                               status=MembershipStatus.ACTIVE, start_date=year.start_date))
     if lifecycle:

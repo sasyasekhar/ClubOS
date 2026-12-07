@@ -1,0 +1,2 @@
+{% if document %}<p>Version {{ document.version }}</p><p>{{ document.text }}</p>{% else %}<p>An approved {{ title|lower }} document is awaiting publication.</p>{% endif %}
+{% if name == "privacy" %}<h2>Essential session cookie</h2><p>When you log in, ClubOS uses an HttpOnly cookie together with a key in this tab to authenticate your requests. The session expires after 12 hours of inactivity. ClubOS uses essential cookies only.</p>{% endif %}

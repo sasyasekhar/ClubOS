@@ -1,0 +1,5 @@
+<div class="public-footer registration-legal-links">
+  {% for name, legal in documents.items() %}
+  <a href="/legal/{{ name }}" data-legal-document="legal-{{ name }}" aria-haspopup="dialog">{{ legal.title }}</a>
+  {% endfor %}
+</div>

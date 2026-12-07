@@ -84,26 +84,12 @@ if (register) {
 }
 
 for (const trigger of document.querySelectorAll("[data-legal-document]")) {
-  trigger.addEventListener("click",async event=>{
+  trigger.addEventListener("click", event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const dialog = byId(trigger.dataset.legalDocument);
+    if (typeof dialog?.showModal !== "function") return;
     event.preventDefault();
-    const dialog=document.getElementById("legal-document-dialog");
-    dialog.classList.add("legal-dialog");
-    dialog.querySelector("h2").textContent=trigger.textContent;
-    const content=dialog.querySelector(".legal-document");
-    content.dataset.source=trigger.href;
-    content.textContent="Loading document…";
-    openDialog(dialog,trigger);
-    try {
-      const response=await fetch(trigger.href);
-      if(!response.ok) throw new Error();
-      const documentPage=new DOMParser().parseFromString(await response.text(),"text/html");
-      if(content.dataset.source!==trigger.href) return;
-      const paragraphs=Array.from(documentPage.querySelectorAll("main p, main h2"),node=>{
-        const copy=document.createElement(node.localName);
-        copy.textContent=node.textContent;
-        return copy;
-      });
-      content.replaceChildren(...paragraphs);
-    } catch { if(content.dataset.source===trigger.href) content.textContent="The document could not be loaded. Close this window and try again."; }
+    dialog.querySelector(".legal-document").scrollTop = 0;
+    openDialog(dialog, trigger);
   });
 }

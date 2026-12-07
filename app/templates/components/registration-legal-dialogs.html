@@ -1,0 +1,13 @@
+{% for name, legal in documents.items() %}
+<dialog class="dialog legal-dialog" id="legal-{{ name }}" aria-labelledby="legal-{{ name }}-title">
+  <h2 id="legal-{{ name }}-title">{{ legal.title }}</h2>
+  <div class="legal-document flow" tabindex="0" role="region" aria-label="Document text">
+    {% with title=legal.title, document=legal.document %}
+      {% include "components/legal-text.html" %}
+    {% endwith %}
+  </div>
+  <div class="actions dialog-actions">
+    <button class="button button--secondary" type="button" data-close-dialog autofocus>Close</button>
+  </div>
+</dialog>
+{% endfor %}

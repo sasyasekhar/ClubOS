@@ -73,7 +73,7 @@ test("private navigation, collapse, mobile More, expiry and same-school discover
 test("public registration identifies required terms and stays closed",async ({page})=>{
   await page.goto("/");
   await page.getByRole("link",{name:"Sign up"}).click();
-  await page.getByRole("link",{name:"Join a school"}).click();
+  await page.getByRole("link",{name:"Sign up as a student or teacher"}).click();
   await page.getByLabel("School role").selectOption("STUDENT");
   await page.getByLabel("School code").fill("CLB-FIXTURE");
   await page.getByRole("button",{name:"Continue"}).click();
@@ -268,20 +268,123 @@ test("inbox and publication failures offer retry and keep the mobile layout acce
   }
 });
 
-test("legal modal preserves registration fields and keyboard focus",async ({page})=>{
-  await page.goto("/signup/member");
-  await page.getByLabel("School role").selectOption("STUDENT");
-  await page.getByLabel("School code").fill("DEMO-SCHOOL");
-  await page.getByRole("button",{name:"Continue"}).click();
-  await page.getByLabel("Full name").fill("Synthetic Visitor");
-  const terms=page.locator("#register").getByRole("link",{name:"Terms of Service"});
-  await terms.click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("dialog").getByRole("button")).toHaveCount(1);
+for (const path of ["member", "school"]) {
+  test(`legal dialogs on ${path} signup preserve form values and keyboard focus`, async ({page}) => {
+    await page.setViewportSize({width: 390, height: 360});
+    await page.goto("/signup/" + path);
+    if (path === "member") {
+      await page.getByLabel("School role").selectOption("STUDENT");
+      await page.getByLabel("School code").fill("DEMO-SCHOOL");
+    } else {
+      await page.getByLabel("School name").fill("Synthetic School");
+    }
+    await page.getByRole("button", {name: "Continue"}).click();
+    await page.getByLabel("Full name").fill("Synthetic Visitor");
+    await page.getByLabel("Email").fill("visitor@example.invalid");
+    const names = path === "school"
+      ? ["Terms of Service", "Privacy Policy", "School terms"]
+      : ["Terms of Service", "Privacy Policy"];
+    for (const name of names) {
+      const trigger = page.getByRole("link", {name, exact: true});
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const dialog = page.getByRole("dialog", {name, exact: true});
+      const text = dialog.getByRole("region", {name: "Document text"});
+      const close = dialog.getByRole("button", {name: "Close", exact: true});
+      await expect(text).toContainText("awaiting publication");
+      await expect(dialog.getByRole("button")).toHaveCount(1);
+      await expect(close).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(text).toBeFocused();
+      if (name === "Privacy Policy") {
+        await expect(text.getByRole("heading", {name: "Essential session cookie"})).toBeVisible();
+        await expect.poll(() => text.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+        await close.click();
+      } else await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
+      await expect(page).toHaveURL(new RegExp("/signup/" + path + "$"));
+    }
+    await expect(page.getByLabel("Full name")).toHaveValue("Synthetic Visitor");
+    await expect(page.getByLabel("Email")).toHaveValue("visitor@example.invalid");
+    await expect(page.locator("#terms")).not.toBeChecked();
+    await page.getByRole("button", {name: "Back"}).click();
+    if (path === "member") await expect(page.getByLabel("School code")).toHaveValue("DEMO-SCHOOL");
+    else await expect(page.getByLabel("School name")).toHaveValue("Synthetic School");
+  });
+}
+
+test("signup choices fill the desktop column and remain visible on mobile", async ({page}) => {
+  await page.goto("/signup");
+  const member = page.getByRole("link", {name: "Sign up as a student or teacher"});
+  const school = page.getByRole("link", {name: "Register your school"});
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({width, height: 850});
+    await expect(member).toBeInViewport();
+    await expect(school).toBeInViewport();
+    await expect(page.getByRole("link", {name: "Log in"})).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const image = page.locator(".auth-art img");
+    if (width === 1440) {
+      const art = await image.boundingBox();
+      const choices = await page.locator(".auth-content").boundingBox();
+      expect(art.width).toBe(416);
+      expect(choices.width).toBeGreaterThanOrEqual(art.width);
+      expect(choices.x + choices.width).toBeLessThan(art.x);
+    } else await expect(image).toBeHidden();
+  }
+  await page.getByRole("link", {name: "Privacy Policy"}).click();
+  await expect(page.getByRole("dialog", {name: "Privacy Policy"})).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(terms).toBeFocused();
-  await expect(page.getByLabel("Full name")).toHaveValue("Synthetic Visitor");
-  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await school.click();
+  await expect(page).toHaveURL(/\/signup\/school$/);
+});
+
+test("student has four primary destinations and contextual activity links", async ({page, browserName}) => {
+  await login(page, dataFor(browserName), "student");
+  const desktop = page.getByRole("navigation", {name: "Workspace", exact: true});
+  const mobile = page.getByRole("navigation", {name: "Mobile workspace"});
+  const names = ["Overview", "Clubs", "Approvals", "Year history"];
+  await expect(desktop.getByRole("link")).toHaveText(names);
+  await expect(desktop.locator("[aria-current]")).toHaveAccessibleName("Overview");
+  await expect(page.getByRole("heading", {name: "Clubs you represent"})).toBeVisible();
+  await expect(page.getByRole("link", {name: "Manage club"})).toBeVisible();
+  await page.getByRole("link", {name: "Explore clubs", exact: true}).click();
+  await expect(page.getByText("Explore school clubs", {exact: true}).locator("..")).toHaveAttribute("open", "");
+  await expect(desktop.locator("[aria-current]")).toHaveAccessibleName("Clubs");
+  await page.goBack();
+  await page.getByRole("link", {name: "Become a representative", exact: true}).click();
+  await expect(page.getByText("Become a club representative", {exact: true}).locator("..")).toHaveAttribute("open", "");
+  await page.goBack();
+  await page.getByRole("link", {name: "New activity", exact: true}).click();
+  await expect(desktop.locator("[aria-current]")).toHaveAccessibleName("Approvals");
+  await page.setViewportSize({width: 390, height: 844});
+  await expect(mobile.getByRole("link")).toHaveText(names);
+  await mobile.getByRole("link", {name: "Approvals"}).click();
+  await expect(page.getByRole("heading", {name: "My activity revisions"})).toBeVisible();
+  await expect(mobile.locator("[aria-current]")).toHaveAccessibleName("Approvals");
+  await page.getByRole("link", {name: "Representative requests", exact: true}).click();
+  await expect(page.getByText("Your representative requests", {exact: true}).locator("..")).toHaveAttribute("open", "");
+  await expect(mobile.locator("[aria-current]")).toHaveAccessibleName("Clubs");
+  await mobile.getByRole("link", {name: "Year history"}).click();
+  await expect(mobile.locator("[aria-current]")).toHaveAccessibleName("Year history");
+  await expect(page.locator("#workspace-notifications")).toBeVisible();
+});
+
+test("student with zero clubs can register and club data failures stay visible", async ({page, browserName}) => {
+  await login(page, dataFor(browserName).without_membership, "student");
+  await expect(page.getByRole("heading", {name: "Needs attention"})).toBeVisible();
+  await expect(page.getByText("Your clubs", {exact: true})).toHaveCount(0);
+  await expect(page.getByRole("heading", {name: "Clubs you represent"})).toHaveCount(0);
+  await expect(page.getByRole("link", {name: "Manage club"})).toHaveCount(0);
+  await expect(page.getByRole("link", {name: "New activity", exact: true})).toHaveCount(0);
+  await page.getByRole("link", {name: "Register club", exact: true}).click();
+  await expect(page.getByRole("form", {name: "Club request"})).toBeVisible();
+  await page.route("**/workspace/school-clubs?own_only=true", route => route.fulfill({status:503}));
+  await page.goto("/app");
+  await expect(page.getByText(/Represented clubs could not be loaded/)).toBeVisible();
+  await expect(page.getByRole("heading", {name: "Needs attention"})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Retry overview"})).toBeVisible();
 });
 
 test("activity editor autosaves incomplete work and settings require deletion confirmation",async({page,browserName})=>{

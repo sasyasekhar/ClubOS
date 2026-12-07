@@ -12,7 +12,7 @@ HEADERS = {
 }
 PAGES = {
     "overview": "Overview", "settings": "Settings", "clubs": "Clubs", "club": "Club details", "activities": "Activities",
-    "revision": "Activity revision", "new-activity": "New activity", "published": "Published activities", "invitations": "Teacher invitations",
+    "approvals": "Approvals", "revision": "Activity revision", "new-activity": "New activity", "published": "Published activities", "invitations": "Teacher invitations",
     "applications": "Representative applications", "history": "Academic year history", "years": "Academic years",
     "notifications": "Notifications", "teacher-assistance": "Teacher support", "impersonation": "Impersonation",
 }
@@ -28,7 +28,13 @@ def render(request, template, **context):
 @router.get("/signup")
 def public(request: Request):
     page = request.url.path.strip("/") or "home"
-    return render(request, "pages/public.html", page=page, return_url="/")
+    documents = registration_documents() if page == "signup" else {}
+    return render(request, "pages/public.html", page=page, return_url="/", documents=documents)
+
+
+def registration_documents(*, school: bool = False):
+    names = ("privacy", "terms", "school-terms") if school else ("privacy", "terms")
+    return {name: {"title": LEGAL[name], "document": APPROVED_DOCUMENTS.get(name)} for name in names}
 
 
 @router.get("/signup/{path}")
@@ -36,6 +42,7 @@ def registration(request: Request, path: str):
     if path not in ("member", "school"):
         raise HTTPException(404)
     return render(request, "pages/register.html", path=path, return_url="/",
+                  documents=registration_documents(school=path == "school"),
                   availability={role: registration_available(role) for role in ("student", "teacher", "school")},
                   versions={k: APPROVED_DOCUMENTS[k].version for k in applicable_documents(path) if k in APPROVED_DOCUMENTS})
 

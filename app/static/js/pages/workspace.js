@@ -1,3 +1,4 @@
+import { icon } from "../components/workspace-cards.js";
 import { accountSettings } from "./account-settings.js";
 import { newActivity, saveBeforeLeaving } from "./activity-editor.js";
 import { memberHome } from "./workspace-home.js";
@@ -12,47 +13,48 @@ const root = document.querySelector(".live-workspace");
 const page = root.dataset.page;
 const contexts = {
   "teacher-assistance":["Teacher support","users"],
-  overview:["Overview","grid"], clubs:["Clubs","school"], activities:["Activities","review"],
+  overview:["Overview","grid"], clubs:["Clubs","school"], approvals:["Approvals","review"], activities:["Activities","review"],
   published:["Published activities","forms"], applications:["Representative requests","users"], invitations:["Invitations","inbox"],
   history:["Year history","layers"], notifications:["Notifications","bell"], years:["Academic years","calendar"],
   impersonation:["Impersonation","users"],
 };
 function destinations(ctx) {
   if(ctx.role==="PLATFORM_OWNER") return ["overview"];
+  if(ctx.role==="STUDENT" && !ctx.state) return ["overview","clubs","approvals","history"];
   if(ctx.state) return ["overview","clubs","activities","published"];
   const items = {
     SCHOOL_ADMIN:["overview","clubs","published","applications","teacher-assistance","years","history","notifications","impersonation"],
     TEACHER:["overview","activities","clubs","published","invitations","history","notifications"],
-    STUDENT:["overview","activities","clubs","published","history","notifications"],
   };
   return items[ctx.role] || ["overview"];
 }
-function navLink(key) {
-  const [label,icon]=contexts[key];
+function navLink(key, ctx) {
+  const [label,symbol]=contexts[key];
   const a=link(null,pageURL(key),"");
   a.title=label; a.setAttribute("aria-label",label);
-  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-  svg.setAttribute("class","icon"); svg.setAttribute("aria-hidden","true"); svg.setAttribute("width","20");svg.setAttribute("height","20");
-  const use=document.createElementNS(svg.namespaceURI,"use");use.setAttribute("href","/static/icons/ui.svg#"+icon);svg.append(use);
-  a.append(svg,element("span",label,"rail-label"));
-  if(key===({revision:"activities","new-activity":"activities",club:"clubs"}[page] || page)) a.setAttribute("aria-current","page");
+  a.append(icon(symbol),element("span",label,"rail-label"));
+  const alias=ctx.role==="STUDENT" && !ctx.state
+    ? {activities:"approvals",revision:"approvals","new-activity":"approvals",club:"clubs",applications:"clubs",published:"overview"}
+    : {revision:"activities","new-activity":"activities",club:"clubs"};
+  if(key===(alias[page] || page)) a.setAttribute("aria-current","page");
   return a;
 }
 function navigation(ctx) {
   const destinationsForRole=destinations(ctx);
   const items=destinationsForRole.filter(key=>key!=="notifications");
-  if(destinationsForRole.includes("notifications")) {
-    const bell=navLink("notifications");
+  if(destinationsForRole.includes("notifications") || (ctx.role==="STUDENT" && !ctx.state)) {
+    const bell=navLink("notifications",ctx);
     bell.id="workspace-notifications";
     bell.className="button button--quiet icon-button";
     bell.querySelector(".rail-label").className="sr-only";
     byId("identity").prepend(bell);
   }
   const mobile=document.querySelector(".mobile-destinations"), more=byId("more-links");
-  byId("desktop-destinations").replaceChildren(...items.map(navLink));
-  mobile.replaceChildren(...items.slice(0,3).map(navLink));
-  more.replaceChildren(...items.slice(3).map(navLink));
-  if(items.length>3) {
+  const useMore=(ctx.role!=="STUDENT" || ctx.state) && items.length>3;
+  byId("desktop-destinations").replaceChildren(...items.map(key=>navLink(key,ctx)));
+  mobile.replaceChildren(...(useMore?items.slice(0,3):items).map(key=>navLink(key,ctx)));
+  more.replaceChildren(...(useMore?items.slice(3):[]).map(key=>navLink(key,ctx)));
+  if(useMore) {
     const trigger=element("button","More","button button--secondary");
     trigger.dataset.openDialog="more-destinations"; trigger.setAttribute("aria-haspopup","dialog");
     if (more.querySelector("[aria-current]")) trigger.classList.add("contains-current");
@@ -181,8 +183,8 @@ async function notificationBadge() {
 async function render(ctx) {
   const allowed=destinations(ctx);
   if(!ctx.state) allowed.push("settings");
-  if(ctx.role==="STUDENT") allowed.push("applications");
-  if(ctx.role==="STUDENT" && !ctx.state) allowed.push("new-activity");
+  if(ctx.role==="STUDENT") allowed.push("applications","activities","published");
+  if(ctx.role==="STUDENT" && !ctx.state) allowed.push("new-activity","notifications");
   if(!allowed.includes(({revision:"activities",club:"clubs"}[page] || page))) throw Object.assign(new Error(),{status:403});
   switch(page) {
     case "settings": return accountSettings();
@@ -191,11 +193,18 @@ async function render(ctx) {
       if(ctx.role==="SCHOOL_ADMIN") return schoolOverview(ctx);
       return ctx.state ? memberOverview(ctx) : memberHome(ctx);
     case "new-activity": return newActivity();
+    case "approvals":
     case "activities":
       if(ctx.role==="STUDENT" && !ctx.state) {
         const summary=await request("/workspace/summary");
+        const actions=element("div",null,"actions");
         if(summary.writable && summary.totals.represented_clubs)
-          byId("page-body").append(link("+ New activity",pageURL("new-activity"),"button button--primary"));
+          actions.append(link("+ New activity",pageURL("new-activity"),"button button--primary"));
+        if(page==="approvals") actions.append(
+          link("Club requests",pageURL("clubs",{view:"requests"}),"button button--secondary"),
+          link("Representative requests",pageURL("clubs",{view:"applications"}),"button button--secondary"),
+        );
+        byId("page-body").append(actions);
       }
       return memberOverview(ctx);
     case "club": return clubPage(ctx);
