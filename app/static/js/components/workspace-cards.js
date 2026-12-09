@@ -46,5 +46,7 @@ export function disclosure(parent, title, open = false) {
 }
 export function dateLabel(value) {
   if (!value) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return new Date(value + "T00:00:00").toLocaleDateString(undefined, {day:"numeric", month:"short", year:"numeric"});
   return new Date(value).toLocaleString(undefined, {day:"numeric", month:"short", hour:"numeric", minute:"2-digit"});
 }

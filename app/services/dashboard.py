@@ -212,4 +212,17 @@ def get_dashboard_revision(
         .where(ActivityReview.revision_id == revision_id),
         ActivityReview.id, ActivityReviewHistoryEntry, query.limit, query.reviews_after,
     )
-    return DashboardRevisionDetail(**revision, attachments=attachments, reviews=reviews)
+    correction_draft_id = None
+    if viewer.account_type == AccountType.STUDENT and revision.status == ActivityRevisionStatus.CHANGES_REQUESTED:
+        correction_draft_id = db.scalar(select(ActivityRevision.id).join(
+            Activity, Activity.id == ActivityRevision.activity_id,
+        ).join(Club, Club.id == Activity.club_id).join(
+            AcademicYear, AcademicYear.id == Club.academic_year_id,
+        ).where(
+            ActivityRevision.activity_id == activity_id,
+            ActivityRevision.revision_number == revision.revision_number + 1,
+            ActivityRevision.status == ActivityRevisionStatus.DRAFT,
+            AcademicYear.status == AcademicYearStatus.ACTIVE,
+        ))
+    return DashboardRevisionDetail(**revision, attachments=attachments, reviews=reviews,
+                                   correction_draft_id=correction_draft_id)

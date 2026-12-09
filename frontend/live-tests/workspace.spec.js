@@ -14,6 +14,7 @@ test("student submits a draft without category or attachments and a teacher publ
   const data=dataFor(browserName);
   await login(page,data,"student");
   await page.goto("/app/club?club="+data.club);
+  await page.getByRole("link",{name:"Add activity"}).click();
   const form=page.getByRole("form",{name:"New activity"});
   const title="Field notes "+Date.now();
   await form.getByLabel("Title",{exact:true}).fill(title);
@@ -116,7 +117,7 @@ test("desktop and mobile controls retain focus, contrast, rounded edges and safe
     await page.goto("/app/clubs");
     await page.getByText("Register a new club",{exact:true}).click();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await expect(page.getByRole("link",{name:"Manage club",exact:true})).toHaveCount(1);
+    await expect(page.getByRole("button",{name:"View your clubs",exact:true})).toBeVisible();
     const select=page.getByLabel("Teacher",{exact:true});
     const geometry=await select.evaluate(e=>({radius:parseFloat(getComputedStyle(e).borderTopLeftRadius),width:e.clientWidth,form:e.form.clientWidth}));
     expect(geometry.radius).toBe(10);
@@ -350,7 +351,7 @@ test("student has four primary destinations and contextual activity links", asyn
   await expect(page.getByRole("heading", {name: "Clubs you represent"})).toBeVisible();
   await expect(page.getByRole("link", {name: "Manage club"})).toBeVisible();
   await page.getByRole("link", {name: "Explore clubs", exact: true}).click();
-  await expect(page.getByText("Explore school clubs", {exact: true}).locator("..")).toHaveAttribute("open", "");
+  await expect(page.getByRole("heading", {name: "Your school clubs"})).toBeVisible();
   await expect(desktop.locator("[aria-current]")).toHaveAccessibleName("Clubs");
   await page.goBack();
   await page.getByRole("link", {name: "Become a representative", exact: true}).click();
@@ -361,11 +362,11 @@ test("student has four primary destinations and contextual activity links", asyn
   await page.setViewportSize({width: 390, height: 844});
   await expect(mobile.getByRole("link")).toHaveText(names);
   await mobile.getByRole("link", {name: "Approvals"}).click();
-  await expect(page.getByRole("heading", {name: "My activity revisions"})).toBeVisible();
+  await expect(page.getByRole("heading", {name: "Yet to be reviewed"})).toBeVisible();
   await expect(mobile.locator("[aria-current]")).toHaveAccessibleName("Approvals");
-  await page.getByRole("link", {name: "Representative requests", exact: true}).click();
-  await expect(page.getByText("Your representative requests", {exact: true}).locator("..")).toHaveAttribute("open", "");
-  await expect(mobile.locator("[aria-current]")).toHaveAccessibleName("Clubs");
+  await page.getByRole("tab", {name: "Position", exact: true}).click();
+  await expect(page.getByRole("heading", {name: "Selected"})).toBeVisible();
+  await expect(mobile.locator("[aria-current]")).toHaveAccessibleName("Approvals");
   await mobile.getByRole("link", {name: "Year history"}).click();
   await expect(mobile.locator("[aria-current]")).toHaveAccessibleName("Year history");
   await expect(page.locator("#workspace-notifications")).toBeVisible();

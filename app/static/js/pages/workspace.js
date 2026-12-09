@@ -1,5 +1,6 @@
 import { icon } from "../components/workspace-cards.js";
 import { accountSettings } from "./account-settings.js";
+import { approvalsPage } from "./workspace-approvals.js";
 import { newActivity, saveBeforeLeaving } from "./activity-editor.js";
 import { memberHome } from "./workspace-home.js";
 import { platformOverview, schoolOverview, notificationInbox, unreadCount } from "./workspace-overview.js";
@@ -173,6 +174,9 @@ async function notificationBadge() {
   if(!bell) return;
   try {
     const count=await unreadCount();
+    bell.querySelector(".unread-count")?.remove();
+    bell.setAttribute("aria-label","Notifications");
+    bell.title="Notifications";
     if(count) {
       bell.setAttribute("aria-label","Notifications, "+count+" unread");
       bell.title=bell.getAttribute("aria-label");
@@ -180,6 +184,8 @@ async function notificationBadge() {
     }
   } catch { /* The inbox remains reachable and offers retry on failure. */ }
 }
+document.addEventListener("clubos-notification-read", notificationBadge);
+
 async function render(ctx) {
   const allowed=destinations(ctx);
   if(!ctx.state) allowed.push("settings");
@@ -193,17 +199,13 @@ async function render(ctx) {
       if(ctx.role==="SCHOOL_ADMIN") return schoolOverview(ctx);
       return ctx.state ? memberOverview(ctx) : memberHome(ctx);
     case "new-activity": return newActivity();
-    case "approvals":
+    case "approvals": return approvalsPage();
     case "activities":
       if(ctx.role==="STUDENT" && !ctx.state) {
         const summary=await request("/workspace/summary");
         const actions=element("div",null,"actions");
         if(summary.writable && summary.totals.represented_clubs)
           actions.append(link("+ New activity",pageURL("new-activity"),"button button--primary"));
-        if(page==="approvals") actions.append(
-          link("Club requests",pageURL("clubs",{view:"requests"}),"button button--secondary"),
-          link("Representative requests",pageURL("clubs",{view:"applications"}),"button button--secondary"),
-        );
         byId("page-body").append(actions);
       }
       return memberOverview(ctx);

@@ -4,10 +4,12 @@ import os
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from app.config.database import SessionLocal
 from app.config.settings import settings
-from app.models import AcademicYear, AcademicYearClosureRequest, Activity, ActivityRevision, Account, Club, ClubMembership, School, SchoolAdmin
-from app.models.enums import AcademicYearStatus, AccountType, ActivityRevisionStatus, ClubRole, ClubStatus, MembershipStatus
+from app.models import AcademicYear, AcademicYearClosureRequest, Activity, ActivityRevision, ActivityReview, Account, Club, ClubMembership, School, SchoolAdmin
+from app.models.enums import AcademicYearStatus, AccountType, ActivityRevisionStatus, ActivityReviewDecision, ClubRole, ClubStatus, MembershipStatus, ReviewMode
 from app.security.password import hash_password
 
 
@@ -22,6 +24,7 @@ def seed():
             fixtures[browser] = seed_school(db, lifecycle=False)
             fixtures[browser]["without_membership"] = seed_school(db, lifecycle=False, represented=False)
             fixtures[browser]["lifecycle"] = seed_school(db, lifecycle=True)
+            fixtures[browser]["redesign"] = seed_redesign(db)
     return fixtures
 
 
@@ -69,6 +72,61 @@ def seed_school(db, *, lifecycle, represented=True):
                    activity_date=year.start_date))
     return {**{k:v.username for k,v in users.items()}, "club":str(club.id), "year":str(year.id),
             "school":school.name, "password":secret}
+
+
+def seed_redesign(db):
+    data = seed_school(db, lifecycle=False)
+    club = db.get(Club, data["club"])
+    year = db.get(AcademicYear, club.academic_year_id)
+    student, teacher = [db.scalars(select(Account).where(Account.username == data[role])).one() for role in ("student", "teacher")]
+    student.full_name, teacher.full_name = "Avery Patel", "Morgan Reyes"
+    school = db.get(School, club.school_id)
+    school.name = "Cedar Grove School"
+    year.name = "2026 Academic Year"
+    club.name = "Nature Club"
+    club.description = "Explore the plants and wildlife on campus through fieldwork, citizen science and weekly garden projects."
+    other = Club(school_id=school.id, academic_year_id=year.id, created_by=student.id,
+                 name="Art Club", category="Creative arts", status=ClubStatus.ACTIVE)
+    represented = Club(school_id=school.id, academic_year_id=year.id, created_by=student.id,
+                       name="Robotics Club", category="Technology", status=ClubStatus.ACTIVE)
+    db.add_all([other, represented])
+    db.flush()
+    db.add(ClubMembership(club_id=represented.id, account_id=student.id, role=ClubRole.STUDENT_REP,
+                          status=MembershipStatus.ACTIVE, start_date=year.start_date))
+    ordinary = Account(school_id=school.id, account_type=AccountType.STUDENT, full_name="Jordan Lee",
+                       username="ordinary" + student.username, email="ordinary" + student.email,
+                       password_hash=student.password_hash)
+    db.add(ordinary)
+    data["ordinary"] = ordinary.username
+    data["second_club"] = str(represented.id)
+
+    def activity(target, title, description, day, state, notes=None):
+        moment = datetime(2026, 11, day, 10, tzinfo=timezone.utc)
+        record = Activity(club_id=target.id, created_by=student.id, created_at=moment)
+        db.add(record)
+        db.flush()
+        revision = ActivityRevision(activity_id=record.id, revision_number=1,
+                                    title=title, description=description, activity_date=moment.date(),
+                                    submitted_at=moment, status=state, is_published=state == ActivityRevisionStatus.APPROVED)
+        db.add(revision)
+        db.flush()
+        if notes is not None:
+            db.add(ActivityReview(revision_id=revision.id, actor_account_id=teacher.id,
+                                  decision=ActivityReviewDecision(state.value), review_mode=ReviewMode.DIRECT, comments=notes, reviewed_at=moment))
+        return str(revision.id)
+    approved, pending = ActivityRevisionStatus.APPROVED, ActivityRevisionStatus.PENDING
+    activity(club, "Campus bird count", "Members counted 18 species on the east trail and shared the results with the local birding group.",
+             13, approved, "Ready to share with the school.")
+    activity(club, "Pond water survey", "We’ll record water temperature and clarity at three locations near the campus pond.", 28, pending)
+    data["correction_revision"] = activity(club, "Garden habitat map", "Survey teams will map pollinator habitats around the school garden.",
+             24, ActivityRevisionStatus.CHANGES_REQUESTED, "Add a legend and identify which areas students can access.")
+    activity(club, "After-hours wildlife walk", "A guided walk to listen for nocturnal wildlife around the sports fields.",
+             20, ActivityRevisionStatus.REJECTED, "Campus access ends before the proposed start time.")
+    for day, title in [(9,"Community compost workshop"), (7,"Native seed exchange"), (5,"Campus tree inventory"), (3,"Trail maintenance")]:
+        activity(club, title, "Club members recorded their observations and shared the results at our weekly meeting.", day, approved)
+    activity(other, "Printmaking workshop", "Students carved and printed lino blocks inspired by the school garden.", 29, approved)
+    activity(other, "Student gallery opening", "The club exhibited twelve pieces selected by its members.", 15, approved)
+    return data
 
 
 if __name__ == "__main__":

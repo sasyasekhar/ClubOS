@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import Select, and_, select, tuple_
+from sqlalchemy import Select, and_, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.models.academic_year import AcademicYear
@@ -40,7 +40,9 @@ def publication_school(db: Session, viewer: Account) -> UUID:
     return viewer.school_id
 
 
-def _publications(school_id: UUID) -> Select:
+def _publications(school_id: UUID, *, include_pending=None) -> Select:
+    published = and_(ActivityRevision.status == ActivityRevisionStatus.APPROVED, ActivityRevision.is_published)
+    visible = published if include_pending is None else or_(published, include_pending)
     return (
         select(
             ActivityRevision.activity_id,
@@ -63,8 +65,7 @@ def _publications(school_id: UUID) -> Select:
         .where(
             AcademicYear.school_id == school_id,
             Club.status == ClubStatus.ACTIVE,
-            ActivityRevision.status == ActivityRevisionStatus.APPROVED,
-            ActivityRevision.is_published,
+            visible,
             ActivityRevision.content_purged_at.is_(None),
             ActivityRevision.superseded_at.is_(None),
             # The public view requires retained, complete revision content.
@@ -125,8 +126,10 @@ def list_historical_publications(
     return _publication_page(db, _publications(school_id).where(*history_scope), limit, after)
 
 
-def current_publication_page(db: Session, viewer: Account, limit: int, after: str | None):
+def current_publication_page(db: Session, viewer: Account, limit: int, after: str | None, *, club_scope=None):
     query = _publications(publication_school(db, viewer)).where(AcademicYear.status == AcademicYearStatus.ACTIVE)
+    if club_scope is not None:
+        query = query.where(club_scope)
     # Published revisions can be replaced between requests. The activity's creation key never moves.
     query = query.add_columns(Activity.created_at, AcademicYear.id.label("year_id")).order_by(None)
     if after is not None:

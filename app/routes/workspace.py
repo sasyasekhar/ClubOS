@@ -1,4 +1,5 @@
 """Small discovery reads for existing school-scoped workflows."""
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -26,6 +27,9 @@ from app.security.permissions import require_roles
 from app.services.academic_years import AcademicYearError, require_admin_school
 from app.services.impersonation import ImpersonationError, current_impersonation
 from app.services.sessions import AuthenticationContext, database_now
+
+from app.services.workspace_approvals import APPROVAL_STATUSES, approvals
+from app.services.workspace_clubs import club_details, recent_activities
 
 router = APIRouter(prefix="/workspace", tags=["Workspace"])
 
@@ -214,3 +218,40 @@ def school_clubs(response: Response, after: UUID | None = None, q: str = Query(d
         except AcademicYearError as exc:
             raise HTTPException(exc.status_code, exc.detail) from exc
     return discover(db, viewer, after=after, q=q, own_only=own_only)
+
+
+@router.get("/approvals/{tab}")
+def approval_queue(tab: Literal["activities", "clubs", "positions"], response: Response,
+                   status: str | None = None, after: UUID | None = None,
+                   limit: int = Query(default=20, ge=1, le=50),
+                   viewer: Account = Depends(require_roles(AccountType.STUDENT)), db: Session = Depends(get_db)):
+    response.headers.update(PRIVATE_HEADERS)
+    if (status is not None and status not in APPROVAL_STATUSES[tab]) or (after is not None and status is None):
+        raise HTTPException(422, "Invalid approval section.", headers=PRIVATE_HEADERS)
+    try:
+        return approvals(db, viewer, tab, status, after, limit)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+
+
+@router.get("/club-activity")
+def clubs_recent_activity(response: Response,
+                          viewer: Account = Depends(require_roles(AccountType.STUDENT, AccountType.TEACHER)),
+                          db: Session = Depends(get_db)):
+    response.headers.update(PRIVATE_HEADERS)
+    try:
+        return recent_activities(db, viewer)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+
+
+@router.get("/clubs/{club_id}/details")
+def workspace_club_details(club_id: UUID, response: Response, after: str | None = Query(default=None, max_length=150),
+                           limit: int = Query(default=20, ge=1, le=50),
+                           viewer: Account = Depends(require_roles(AccountType.STUDENT, AccountType.TEACHER, AccountType.SCHOOL_ADMIN)),
+                           db: Session = Depends(get_db)):
+    response.headers.update(PRIVATE_HEADERS)
+    try:
+        return club_details(db, viewer, club_id, after, limit)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc

@@ -81,6 +81,7 @@ class ActivityReviewHistoryEntry(BaseModel):
 
 
 class DashboardRevisionDetail(DashboardRevision):
+    correction_draft_id: UUID | None = None
     edit_version: int = 0
     description: str | None
     attachments: DashboardPage[ActivityAttachmentResponse]
