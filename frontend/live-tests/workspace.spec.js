@@ -152,8 +152,8 @@ test("owner searches aggregate school information and cannot open school records
   await search.getByLabel("School name").fill(data.school);
   await search.getByRole("button",{name:"Search schools"}).click();
   const school=page.locator(".record").filter({has:page.getByRole("heading",{name:data.school,exact:true})});
-  await expect(school).toContainText("1 students");
-  await expect(school).toContainText("1 teachers");
+  await expect(school).toContainText("1 student");
+  await expect(school).toContainText("1 teacher");
   await expect(page.getByRole("link",{name:"Notifications"})).toHaveCount(0);
   await page.goto("/app/activities");
   await expect(page.locator("#page-status")).toContainText("cannot perform");

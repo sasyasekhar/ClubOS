@@ -59,4 +59,5 @@ def legal(request: Request, name: str):
 def workspace(request: Request, page: str = "overview"):
     if page not in PAGES:
         raise HTTPException(404)
-    return render(request, "pages/workspace.html", page=page, title=PAGES[page])
+    headers = {**HEADERS, "Content-Security-Policy": HEADERS["Content-Security-Policy"] + "; img-src 'self' blob:"}
+    return templates.TemplateResponse(request, "pages/workspace.html", {"page": page, "title": PAGES[page]}, headers=headers)

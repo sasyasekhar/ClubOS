@@ -5,7 +5,7 @@ import { publicationDialog, revisionURL } from "./workspace-activity-details.js"
 import { activityEditor } from "./activity-editor.js";
 import {applyStatusStyle, badge, clubCard, clubSymbol, disclosure, icon, dateLabel} from "../components/workspace-cards.js";
 import { authFetch } from "../session.js";
-import { action, button, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
+import { action, button, countLabel, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
 
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export function identifier(key) {
@@ -215,19 +215,9 @@ function compactClub(parent, club) {
   const row = element("article",null,"compact-row");
   const info = element("div",null,"row-content");
   const category = element("p",club.category,"directory-category");
-  const categorySymbols = [
-    [/science|stem|math/i,"flask-conical","olive"], [/robot|tech|comput/i,"cpu","stone"],
-    [/art|music|film|drama/i,"palette","terracotta"], [/sport|fitness/i,"trophy","gold"],
-    [/environment|nature|garden/i,"leaf","olive"], [/literat|reading/i,"book-open","earth"],
-  ];
-  const theme = categorySymbols.find(([pattern])=>pattern.test(club.category || ""));
-  if (theme) {
-    category.dataset.colour=theme[2];
-    category.prepend(icon(theme[1],"clubs"));
-  }
   info.append(element("h3",club.name),category);
   row.classList.add("directory-club");
-  row.append(clubSymbol(club),info,clubLink(club));
+  row.append(clubSymbol({...club,club_id:club.id}),info,clubLink(club));
   parent.append(row);
 }
 
@@ -341,9 +331,12 @@ async function memberClubs(ctx) {
   grid.append(left);
   root.append(grid);
   const ownActivity = section("Your recent activities",left);
-  const count=element("span",String(recent.own_count),"activity-count");
-  count.setAttribute("aria-label",recent.own_count+" activities");
-  ownActivity.querySelector("h2").append(count);
+  const count = countLabel(recent.own_count, "activity", "activities");
+  if (count !== null) {
+    const heading = ownActivity.querySelector("h2");
+    heading.classList.add("has-activity-count");
+    heading.append(element("span", count, "activity-count"));
+  }
   const otherActivity = section("Recent activities from other clubs",left);
   paged(ownActivity,{items:recent.own},(p,row)=>activityPreview(p,row,{showClub:true,representative:true}));
   paged(otherActivity,{items:recent.other},(p,row)=>activityPreview(p,row,{showClub:true}));
@@ -454,7 +447,7 @@ export async function clubsPage(ctx) {
   const records=[];
   paged(panel,requests,(p,row)=>{
     const item=record(p,row.name,readable(row.status));records.push([item,row]);
-    item.querySelector("h3").prepend(clubSymbol(row));
+    item.querySelector("h3").prepend(clubSymbol({...row,club_id:row.id}));
     item.append(link("Manage representatives",pageURL("club",{club:row.id})));
     if(row.rollover || row.status==="ACTIVE") item.append(link("Representative applications",pageURL("applications",{club:row.id})));
     if(row.awaiting_review && (!row.rollover || row.can_approve))
@@ -496,19 +489,20 @@ export async function clubPage(ctx) {
   const title = main.querySelector("h1");
   title.textContent = data.name;
   const clubTitle = element("div",null,"contextual-heading");
-  const identity = clubSymbol(data);
+  let identity = clubSymbol({...data,club_id:club});
   const appearanceStatus = element("p",null,"feedback");
   appearanceStatus.setAttribute("role","status");
   appearanceStatus.dataset.tone="success";
   clubTitle.append(identity,title);
   if (data.can_add) {
     const customize = pencil("Customize club appearance",event=>{
-      chooseClubAppearance(event.currentTarget,data,async (selection,key)=>{
+      chooseClubAppearance(event.currentTarget,{...data,club_id:club},async (selection,key)=>{
         await request("/clubs/"+club+"/appearance",{method:"PUT",
           headers:{"Content-Type":"application/json","Idempotency-Key":key},body:JSON.stringify(selection)});
         Object.assign(data,selection);
-        identity.dataset.colour=selection.colour_key;
-        identity.replaceChildren(icon(selection.icon_key,"clubs"));
+        const updated=clubSymbol({...data,club_id:club});
+        identity.replaceWith(updated);
+        identity=updated;
         appearanceStatus.textContent="Club appearance saved.";
       });
     });

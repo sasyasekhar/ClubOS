@@ -650,16 +650,14 @@
   width:1.4rem; height:1.4rem;
 }
 .clubs-overview .record-meta .icon, .approval-record-title .icon { width:.875rem; height:.875rem; }
+.has-activity-count { display:flex; justify-content:space-between; align-items:center; gap:.5rem; }
 .activity-count {
   display:inline-flex; align-items:center; justify-content:center; min-width:1.5rem; min-height:1.5rem;
-  margin-inline-start:.5rem; border-radius:10px; background:var(--color-selection);
+  flex:none; padding-inline:.5rem; white-space:nowrap;
+  border-radius:10px; background:var(--color-selection);
   font:750 .8rem var(--font-sans);
 }
 .directory-club { align-items:center; }
-.directory-club .row-content p:not(:has(.icon))::before {
-  content:""; display:inline-block; width:.35rem; height:.35rem; margin-inline-end:.35rem;
-  border-radius:50%; background:var(--color-accent);
-}
 #school-clubs-directory .directory-search summary { gap:.55rem; }
 #school-clubs-directory .directory-search summary::after { content:none; }
 #school-clubs-directory > button { justify-self:start; }
@@ -681,13 +679,7 @@
   .appearance-option,.club-identity-icon { transition:background-color var(--motion-fast),box-shadow var(--motion-fast); }
 }
 
-.directory-category { display:flex; align-items:center; gap:.35rem; }
-.directory-category .icon { width:.875rem; height:.875rem; color:var(--color-primary); }
-.directory-category[data-colour=terracotta] .icon { color:#823627; }
-.directory-category[data-colour=earth] .icon { color:#69462f; }
-.directory-category[data-colour=gold] .icon { color:#73521a; }
-.directory-category[data-colour=olive] .icon { color:#4f612d; }
-.directory-category[data-colour=stone] .icon { color:#50574e; }
+
 #club-appearance { padding:0; }
 #club-appearance > .flow {
   grid-template-rows:auto minmax(0,1fr) auto auto;
@@ -706,3 +698,19 @@
   border-top:1px solid #e7dbc7;
   background:var(--color-surface);
 }
+
+.identity-image { width:100%; height:100%; object-fit:cover; border-radius:50%; }
+.has-image > :is(.identity-initials,.club-identity-icon,.icon) { display:none; }
+.identity-image-preview, .identity-crop {
+  width:6rem; height:6rem; border-radius:50%; background:var(--color-selection);
+  color:var(--color-primary-strong); display:grid; place-items:center; overflow:hidden;
+}
+.identity-image-preview .club-identity-icon { width:100%; height:100%; }
+.identity-image-preview .icon { width:2.25rem; height:2.25rem; }
+.identity-image-preview .identity-initials { font:700 1.5rem var(--font-display); }
+.image-crop-controls { min-width:0; }
+.image-crop-controls [type=range] { cursor:pointer; accent-color:var(--color-primary); }
+.image-tabs { margin-block-end:.35rem; }
+.image-editor .actions .button { min-height:44px; }
+
+.image-upload-progress { width:min(100%,18rem); accent-color:var(--color-primary); }

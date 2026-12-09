@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.config.database import engine
 from app.models.activity_attachment import ActivityAttachment
 from app.models.maintenance_state import MaintenanceState
+from app.models.identity_image import IdentityImage
 from app.services.activity_attachments import OBJECT_KEY, OBJECT_PREFIX, has_managed_object, read_verified_object, reconcile_orphaned_upload
 from app.services.storage import AttachmentInventory, ObjectMissing, StorageError
 
@@ -98,6 +99,14 @@ def bind_storage(db: Session, storage: AttachmentInventory, environment: str) ->
         verified += 1
     if not verified and next(iter(storage.iter_keys(OBJECT_PREFIX)), None) is not None:
         raise MaintenanceError("Unreferenced storage requires review before pairing an empty database.")
+    images = db.scalars(select(IdentityImage).where(IdentityImage.state == "active")
+                        .execution_options(yield_per=100))
+    verified_images = 0
+    for image in images:
+        read_verified_object(storage, image.storage_key, image.size_bytes, image.content_sha256)
+        verified_images += 1
+    if not verified_images and next(iter(storage.iter_keys("identity-images")), None) is not None:
+        raise MaintenanceError("Unreferenced identity images require review before pairing storage.")
     if existing is None:
         if not storage.put_if_absent(PAIRING_KEY, marker, "application/json") and _read_pairing(storage) != marker:
             raise MaintenanceError("Private attachment storage was paired with another database.")

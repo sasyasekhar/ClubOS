@@ -99,3 +99,6 @@ app.include_router(teacher_assistance.router)
 
 from app.routes import settings as account_settings
 app.include_router(account_settings.router)
+
+from app.routes import identity_images
+app.include_router(identity_images.router)

@@ -19,12 +19,13 @@ from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from psycopg import sql
 from pydantic import AwareDatetime, BaseModel, Field, ValidationError
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from app.config.database import database_url
 from app.config.settings import settings
 from app.models.base import Base
+from app.models.identity_image import IdentityImage
 from app.models.maintenance_state import MaintenanceState
 from app.services.activity_attachments import OBJECT_KEY, has_managed_object, read_verified_object
 from app.services.attachment_policy import MAX_FILE_SIZE
@@ -39,6 +40,7 @@ MANIFEST = "manifest.json"
 INVENTORY = "attachments.jsonl"
 DUMP = "database.dump"
 BACKUP_NAME = re.compile(r"backup-\d{8}T\d{6}Z-[0-9a-f]{32}")
+IDENTITY_KEY = re.compile(r"identity-images/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.png")
 RESTORE_DATABASE = re.compile(r"clubos_restore_[a-z0-9_]{1,40}")
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
@@ -145,7 +147,7 @@ def _objects(directory: Path) -> Iterator[BackupObject]:
                 obj = BackupObject.model_validate_json(line)
             except ValidationError as exc:
                 raise BackupError("Attachment inventory is invalid.") from exc
-            if not OBJECT_KEY.fullmatch(obj.key) or obj.key <= previous:
+            if not (OBJECT_KEY.fullmatch(obj.key) or IDENTITY_KEY.fullmatch(obj.key)) or obj.key <= previous:
                 raise BackupError("Attachment keys are invalid, duplicated, or out of order.")
             previous = obj.key
             yield obj
@@ -183,6 +185,15 @@ def _attachment_record(attachment) -> BackupObject:
                         sha256=attachment.content_sha256, media_type=attachment.file_type)
 
 
+def _private_objects(db):
+    for attachment in attachment_inventory(db):
+        yield _attachment_record(attachment)
+    images = select(IdentityImage).where(IdentityImage.state == "active").order_by(IdentityImage.id)
+    for image in db.scalars(images.execution_options(yield_per=100)):
+        yield BackupObject(key=image.storage_key, size=image.size_bytes,
+                           sha256=image.content_sha256, media_type="image/png")
+
+
 def create_backup(db: Session, storage: AttachmentInventory, root: Path, environment: str) -> Path:
     """Use one exported PostgreSQL snapshot for the dump and attachment inventory."""
     root = _private_directory(root)
@@ -204,8 +215,7 @@ def create_backup(db: Session, storage: AttachmentInventory, root: Path, environ
                 ], environment=pg_env)
             count = 0
             with _output_file(staged / INVENTORY) as inventory:
-                for attachment in attachment_inventory(db):
-                    obj = _attachment_record(attachment)
+                for obj in _private_objects(db):
                     data = read_verified_object(storage, obj.key, obj.size, obj.sha256)
                     copy.put(obj.key, data, obj.media_type)
                     inventory.write(obj.model_dump_json().encode() + b"\n")
@@ -331,8 +341,8 @@ def restore_backup(directory: Path, database_name: str, storage_root: Path) -> B
             _verify_restored_schema(db, manifest)
             source = LocalAttachmentStorage(directory / "objects")
             storage = LocalAttachmentStorage(storage_root)
-            for attachment, obj in zip_longest(attachment_inventory(db), _objects(directory)):
-                if attachment is None or obj is None or _attachment_record(attachment) != obj:
+            for expected, obj in zip_longest(_private_objects(db), _objects(directory)):
+                if expected != obj:
                     raise BackupError("Restore attachment inventory differs from PostgreSQL metadata.")
                 data = read_verified_object(source, obj.key, obj.size, obj.sha256)
                 storage.put(obj.key, data, obj.media_type)

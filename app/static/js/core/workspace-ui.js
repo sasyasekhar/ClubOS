@@ -33,6 +33,10 @@ export function record(parent, title, detail) {
   parent.append(node);
   return node;
 }
+export const isCount = value => Number.isSafeInteger(value) && value >= 0;
+export function countLabel(value, singular, plural = singular + "s") {
+  return isCount(value) ? value + " " + (value === 1 ? singular : plural) : null;
+}
 export const readable = (value) => String(value ?? "").toLowerCase().replaceAll("_", " ");
 export function message(error) {
   return ({401:"Your session has expired.",403:"Your account cannot perform this action.",

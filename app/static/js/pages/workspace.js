@@ -1,3 +1,4 @@
+import { displayIdentityImage, profileImageURL } from "../components/identity-image.js";
 import { icon } from "../components/workspace-cards.js";
 import { accountSettings } from "./account-settings.js";
 import { approvalsPage } from "./workspace-approvals.js";
@@ -7,7 +8,7 @@ import { platformOverview, schoolOverview, notificationInbox, unreadCount } from
 import { manageYear } from "./year-management.js";
 import { authFetch, signOut } from "../session.js";
 import { mountAccountSearch } from "../components/account-search.js";
-import { action, button, byId, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
+import { action, button, byId, element, field, formFor, isCount, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
 import { teacherAssistancePage, applicationsPage, clubPage, clubsPage, identifier, invitationsPage, publication, revisionPage, revisionRow, teacherPicker, withCursor } from "./workspace-records.js";
 
 const root = document.querySelector(".live-workspace");
@@ -81,7 +82,10 @@ function identity(ctx) {
   const details=profile.querySelector(".profile-details");
   details.replaceChildren(element("strong",ctx.name),element("p",readable(ctx.actualRole)));
   if(ctx.school) details.append(element("p",ctx.school));
-  profile.querySelector(".avatar").textContent=ctx.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join("");
+  const avatar=profile.querySelector(".avatar");
+  const initials=ctx.name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join("");
+  avatar.replaceChildren(element("span",initials,"identity-initials"));
+  if (!ctx.state && ctx.role !== "PLATFORM_OWNER") void displayIdentityImage(avatar,profileImageURL);
   profile.querySelector(".profile-summary").textContent=ctx.name;
   document.querySelector("[data-school]").textContent=ctx.school || "ClubOS";
   if(ctx.year) { byId("current-year").hidden=false; byId("current-year").textContent=ctx.year.name; }
@@ -177,7 +181,7 @@ async function notificationBadge() {
     bell.querySelector(".unread-count")?.remove();
     bell.setAttribute("aria-label","Notifications");
     bell.title="Notifications";
-    if(count) {
+    if (isCount(count) && count > 0) {
       bell.setAttribute("aria-label","Notifications, "+count+" unread");
       bell.title=bell.getAttribute("aria-label");
       bell.append(element("span",count>99?"99+":String(count),"unread-count"));

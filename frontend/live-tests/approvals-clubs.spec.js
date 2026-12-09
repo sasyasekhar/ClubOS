@@ -272,3 +272,42 @@ test("club directory ignores stale search results", async ({page,browserName}) =
   release();
   await expect(row(page,"Outdated match")).toHaveCount(0);
 });
+
+test("recent activities badge uses the API total and hides unavailable counts", async ({page,browserName}) => {
+  await login(page,fixture(browserName).redesign);
+  const routePattern = "**/workspace/club-activity";
+  const heading = page.locator("h2").filter({hasText:"Your recent activities"});
+  const badge = heading.locator(".activity-count");
+
+  await page.goto("/app/clubs");
+  await expect(badge).toHaveText("6 activities");
+  await expect(heading.locator("..").getByRole("article")).toHaveCount(3);
+  for (const width of [1440,390]) {
+    await page.setViewportSize({width,height:844});
+    const rightInset = await badge.evaluate(node=>node.parentElement.getBoundingClientRect().right - node.getBoundingClientRect().right);
+    expect(Math.abs(rightInset)).toBeLessThan(2);
+  }
+
+  let payload;
+  await page.route(routePattern,route=>route.fulfill({json:{own:[],other:[],...payload}}));
+  for (const [value,label] of [[1,"1 activity"],[3,"3 activities"],[0,"0 activities"],
+    [undefined,null],[null,null],["NaN",null],[{},null],[-1,null]]) {
+    payload = value === undefined ? {} : {own_count:value};
+    await page.reload();
+    await expect(heading).toBeVisible();
+    if (label) await expect(badge).toHaveText(label);
+    else {
+      await expect(badge).toHaveCount(0);
+      await expect(heading).toHaveText("Your recent activities");
+    }
+  }
+});
+
+test("notifications hide a malformed unread count", async ({page,browserName}) => {
+  await login(page,fixture(browserName));
+  await page.route("**/notifications/unread-count",route=>route.fulfill({json:{unread_count:{}}}));
+  await page.goto("/app/notifications");
+  await expect(page.getByRole("heading",{name:"Inbox",exact:true})).toBeVisible();
+  await expect(page.locator(".unread-count")).toHaveCount(0);
+  await expect(page.getByText("[object Object] unread",{exact:true})).toHaveCount(0);
+});

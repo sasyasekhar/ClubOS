@@ -17,6 +17,7 @@ from app.models.enums import AccountType, AcademicYearStatus, ClubRole, Membersh
 from app.models.representative_application import RepresentativeApplication, RepresentativeApplicationStatus
 from app.routes.auth import PRIVATE_HEADERS, require_auth_context
 from app.security.password import hash_password, verify_password
+from app.services.identity_images import retire_profile
 from app.services.representative_memberships import close_membership
 from app.services.sessions import AuthenticationContext, database_now, finish_impersonation
 
@@ -153,6 +154,7 @@ def deactivate(payload: DeletionRequest, idempotency_key: UUID = Header(alias="I
             school.closure_teacher_designation_id = None
         revoke_all(db, account, "ACCOUNT_DEACTIVATED")
         account.is_active = False
+        retire_profile(db, account.id)
         request = AccountDeletion(id=uuid5(NAMESPACE_URL, f"clubos:deactivate:{account.id}:{idempotency_key}"),
             account_id=account.id, status="DEACTIVATED_ERASURE_PENDING", requested_at=now)
         db.add_all([request, AuditLog(actor_account_id=account.id, action="ACCOUNT_DEACTIVATED",

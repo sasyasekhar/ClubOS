@@ -120,6 +120,7 @@ def test_club_feed_merges_pending_and_publications_with_role_and_school_scope(cl
     assert client.get(path, headers=scenario.auth("other_teacher")).status_code == 404
     assert client.get("/workspace/approvals/activities", headers=scenario.auth("teacher")).status_code == 403
     recent = client.get("/workspace/club-activity", headers=scenario.auth("student")).json()
+    assert recent["own_count"] == 2
     assert [item["revision_id"] for item in recent["own"]] == list(map(str, (pending, published)))
     assert [item["revision_id"] for item in recent["other"]] == [str(other_publication)]
 

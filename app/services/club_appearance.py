@@ -9,7 +9,7 @@ from app.services.club_registration import ClubRequestError
 from app.services.operation_receipts import find_receipt, stage_receipt
 
 
-def update_appearance(db, student: Account, club_id, appearance, key):
+def authorize_club_appearance(db, student: Account, club_id):
     if student.account_type != AccountType.STUDENT or not student.is_active or student.school_id is None:
         raise ClubRequestError(403, "Permission denied.")
     locked = lock_club_for_year_write(db, student.school_id, club_id)
@@ -26,6 +26,11 @@ def update_appearance(db, student: Account, club_id, appearance, key):
             or not db.scalar(select(School.is_active).where(School.id == club.school_id))):
         raise ClubRequestError(409, "This club cannot change its appearance.")
     require_completion_window_open(db, year, ClubRequestError)
+    return club
+
+
+def update_appearance(db, student: Account, club_id, appearance, key):
+    club = authorize_club_appearance(db, student, club_id)
     payload = appearance.model_dump()
     operation = uuid5(NAMESPACE_URL, f"clubos:club-appearance:{student.id}:{club.id}:{key}")
     action = "CLUB_APPEARANCE_UPDATED"

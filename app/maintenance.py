@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.config.settings import settings
 from app.services.academic_year_closure_finalization import due_closure_windows, process_expired_closure_windows
 from app.services.draft_recovery import expire_draft_recovery
+from app.services.identity_images import clean_identity_images
 from app.services.history_retention import cleanup_history
 from app.services.maintenance import (
     MaintenanceError, bind_storage, exclusive_maintenance, reconcile_attachment_batch, validate_storage_pairing,
@@ -44,6 +45,7 @@ def run_maintenance(db: Session, storage: AttachmentInventory, environment: str,
     except StorageError:
         db.rollback()
         summary["orphan_failures"] = 1
+    summary.update(clean_identity_images(db, storage, now, limit, dry_run))
     return summary
 
 
@@ -71,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Maintenance stopped ({type(exc).__name__}).", file=sys.stderr)
         return 1
     print(json.dumps(summary, sort_keys=True))
-    return int(bool(summary.get("revision_failures") or summary.get("orphan_failures")))
+    return int(bool(summary.get("revision_failures") or summary.get("orphan_failures") or summary.get("identity_image_failures")))
 
 
 if __name__ == "__main__":

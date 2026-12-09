@@ -1,4 +1,5 @@
-import { element, link, readable, pageURL } from "../core/workspace-ui.js";
+import { clubImageURL, displayIdentityImage } from "./identity-image.js";
+import { countLabel, element, isCount, link, readable, pageURL } from "../core/workspace-ui.js";
 
 export function icon(name, sprite = "ui") {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -12,6 +13,7 @@ export function clubSymbol(club) {
   const symbol = element("span",null,"club-identity-icon");
   symbol.dataset.colour=club.colour_key || "forest";
   symbol.append(icon(club.icon_key || "users-round","clubs"));
+  if (club.club_id) void displayIdentityImage(symbol,clubImageURL(club.club_id));
   return symbol;
 }
 const statusStyles = {
@@ -33,6 +35,7 @@ export function badge(value) {
 export function metrics(parent, values) {
   const grid = element("div", null, "metrics");
   for (const [label, value] of values) {
+    if (!isCount(value)) continue;
     const item = element("div", null, "metric");
     item.append(element("strong", value), element("span", label)); grid.append(item);
   }
@@ -47,11 +50,12 @@ export function heading(parent, title, action) {
 }
 export function clubCard(parent, club, {manage = false} = {}) {
   const card = element("article", null, "club-card");
-  const symbol = clubSymbol(club);
+  const symbol = clubSymbol({...club,club_id:club.club_id || club.id});
   card.append(symbol, element("h3", club.name || club.club_name), badge(club.status));
   if (club.category) card.append(element("p", club.category));
   if (club.role) card.append(element("p", readable(club.role).replace("rep", "representative")));
-  if (club.activity_count != null) card.append(element("p", club.activity_count + " activities"));
+  const activities = countLabel(club.activity_count, "activity", "activities");
+  if (activities !== null) card.append(element("p", activities));
   if (manage) card.append(link("Manage club", pageURL("club", {club:club.id || club.club_id})));
   parent.append(card);
   return card;

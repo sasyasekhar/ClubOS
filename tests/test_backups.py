@@ -1,6 +1,10 @@
 from datetime import date, timedelta
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from uuid import UUID, uuid4
+
+from PIL import Image
 
 import psycopg
 import pytest
@@ -13,7 +17,7 @@ from sqlalchemy.orm import Session
 import app.config.database as database
 from app.models import (
     AcademicYear, Account, Activity, ActivityAttachment, ActivityReview, ActivityRevision, AuditLog, AuthSession,
-    Club, ClubMembership, ImpersonationSession, MaintenanceState, School, SchoolAdmin,
+    Club, ClubMembership, IdentityImage, ImpersonationSession, MaintenanceState, School, SchoolAdmin,
 )
 from app.models.enums import (
     AcademicYearStatus, AccountType, ActivityReviewDecision, ActivityRevisionStatus, ClubRole, ClubStatus,
@@ -88,8 +92,15 @@ def _seed_history(db: Session, storage: LocalAttachmentStorage) -> dict:
         impersonation_session_id=impersonation.id, review_mode=ReviewMode.IMPERSONATION, decision=ActivityReviewDecision.APPROVED)
     db.add(review)
     path = add_attachment(db, storage, Publication(club.id, activity.id, revision.id))
+    image_buffer = BytesIO()
+    Image.new("RGB",(384,384),"green").save(image_buffer,format="PNG")
+    image_bytes = image_buffer.getvalue()
+    image = IdentityImage(id=uuid4(), kind="club", owner_id=club.id, state="active", scan_passed_at=now,
+                          size_bytes=len(image_bytes), content_sha256=sha256(image_bytes).hexdigest())
+    storage.put(image.storage_key,image_bytes,"image/png")
+    db.add(image)
     db.flush()
-    return {"school": school.id, "other_school": other.id, "year": historical.id, "teacher": teacher.id,
+    return {"image":image.id, "image_bytes":image_bytes, "school": school.id, "other_school": other.id, "year": historical.id, "teacher": teacher.id,
             "admin": admin.id, "membership": membership.id, "review": review.id, "impersonation": impersonation.id,
             "tokens": {parent.id: parent.token_hash, old.id: old.token_hash},
             "attachment": UUID(path.rsplit("/", 1)[-1]), "revision": revision.id}
@@ -132,7 +143,7 @@ def test_backup_restore_and_corruption_protection(disposable_databases, tmp_path
             archive = create_backup(db, private_store, backup_root, "test")
 
         manifest = verify_backup(archive)
-        assert manifest.attachment_count == 1
+        assert manifest.attachment_count == 2
         assert restore_backup(archive, target_name, restore_root) == manifest
         with pytest.raises(BackupError, match="already exists"):
             restore_backup(archive, target_name, root / "second-restore")
@@ -163,6 +174,10 @@ def test_backup_restore_and_corruption_protection(disposable_databases, tmp_path
             assert attachment.scan_passed_at is not None
             with restored_storage.get(attachment.storage_key) as stream:
                 assert stream.read(len(sample_pdf()) + 1) == sample_pdf()
+            image = db.get(IdentityImage,fixture["image"])
+            assert image.scan_passed_at is not None and image.state == "active"
+            with restored_storage.get(image.storage_key) as stream:
+                assert stream.read() == fixture["image_bytes"]
 
         filename = attachment_object_key(fixture["revision"], fixture["attachment"])
         copy = LocalAttachmentStorage(archive / "objects")

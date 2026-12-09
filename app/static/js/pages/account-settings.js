@@ -1,3 +1,4 @@
+import { identityImageEditor, profileImageURL } from "../components/identity-image.js";
 import {action, element, field, formFor, request, section} from "../core/workspace-ui.js";
 
 export async function accountSettings() {
@@ -11,6 +12,11 @@ export async function accountSettings() {
   const profile=formFor(info,"Profile settings");
   field(profile,"full_name","Display name","text",{value:account.full_name,min:2,max:150});
   action(profile,"Save profile",values=>({url:"/account/profile",method:"PATCH",body:values}));
+  if (account.role !== "PLATFORM_OWNER") {
+    const photo=section("Profile picture");
+    const initials=account.full_name.trim().split(/\s+/).slice(0,2).map(word=>word[0]).join("");
+    identityImageEditor(photo,profileImageURL,"Profile picture",element("span",initials,"identity-initials"));
+  }
   const password=section("Password");
   const form=formFor(password,"Change password");
   const current=field(form,"current_password","Current password","password",{max:128});

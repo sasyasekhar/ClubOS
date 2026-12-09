@@ -1,5 +1,5 @@
 import {applyStatusStyle, metrics, heading, icon, dateLabel} from "../components/workspace-cards.js";
-import { action, element, field, formFor, link, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
+import { action, countLabel, element, field, formFor, isCount, link, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
 import { withCursor } from "./workspace-records.js";
 
 export async function platformOverview() {
@@ -20,8 +20,9 @@ export async function platformOverview() {
     location.assign(pageURL("overview", input.value.trim() ? {q:input.value.trim()} : {}));
   });
   paged(directory, data, (parent, school) => {
-    record(parent, school.name, [school.active ? "Active" : "Inactive", school.clubs + " clubs",
-      school.students + " students", school.teachers + " teachers", school.activities + " activities"].join(" · "));
+    record(parent, school.name, [school.active ? "Active" : "Inactive", countLabel(school.clubs,"club"),
+      countLabel(school.students,"student"), countLabel(school.teachers,"teacher"),
+      countLabel(school.activities,"activity","activities")].filter(Boolean).join(" · "));
   });
 }
 
@@ -39,9 +40,10 @@ export async function schoolOverview(ctx) {
   const decisions=section("Pending decisions");
   const links=element("div",null,"workspace-grid"); decisions.append(links);
   for(const [label,count,url] of [["Club requests",t.club_requests,"clubs"],
-    ["Representative requests",t.applications,"applications"],["Teacher assistance",t.teacher_assistance || 0,"teacher-assistance"]]) {
+    ["Representative requests",t.applications,"applications"],["Teacher assistance",t.teacher_assistance,"teacher-assistance"]]) {
     const tile=link(null,pageURL(url),"club-card");
-    tile.append(element("strong",count),element("span",label)); links.append(tile);
+    if (isCount(count)) tile.append(element("strong",count));
+    tile.append(element("span",label)); links.append(tile);
   }
   const recent=section("Recent administrative activity");
   paged(recent,school.recent_admin_actions,(parent,event)=>record(parent,readable(event.action),dateLabel(event.occurred_at)));
@@ -113,8 +115,9 @@ export async function notificationInbox() {
   const unread=await unreadCount();
   const inbox=element("section",null,"panel");
   document.getElementById("page-body").append(inbox);
-  const header=heading(inbox,"Inbox"); header.append(element("span",unread+" unread"));
-  if(unread) {
+  const header=heading(inbox,"Inbox");
+  if (isCount(unread)) header.append(element("span",unread+" unread"));
+  if (isCount(unread) && unread > 0) {
     const form=formFor(header,"Read all notifications");
     action(form,"Mark all as read",()=>({url:"/notifications/read-all"}));
     form.querySelector("button").className="button button--secondary";

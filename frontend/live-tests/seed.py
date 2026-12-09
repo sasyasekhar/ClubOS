@@ -25,6 +25,7 @@ def seed():
             fixtures[browser]["without_membership"] = seed_school(db, lifecycle=False, represented=False)
             fixtures[browser]["lifecycle"] = seed_school(db, lifecycle=True)
             fixtures[browser]["redesign"] = seed_redesign(db)
+            fixtures[browser]["identity_images"] = seed_redesign(db)
     return fixtures
 
 
