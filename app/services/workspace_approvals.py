@@ -56,7 +56,7 @@ def _clubs(viewer, school, status):
         RepresentativeApplication.generation == Club.representative_generation,
         RepresentativeApplication.applicant_account_id == viewer.id, RepresentativeApplication.status == "SELECTED",
     ).exists()
-    query = select(Club.id.label("club_id"), Club.name.label("title"), Club.description, Club.category,
+    query = select(Club.id.label("club_id"), Club.name.label("title"), Club.description, Club.category, Club.icon_key, Club.colour_key,
                    latest.c.comments, key.label("event_key")).select_from(Club).join(
         AcademicYear, AcademicYear.id == Club.academic_year_id,
     ).outerjoin(
@@ -73,7 +73,7 @@ def _clubs(viewer, school, status):
 def _positions(viewer, school, status):
     app = RepresentativeApplication
     key = func.concat("application_decision.", app.id)
-    query = select(app.id, app.club_id, Club.name.label("title"), app.submitted_at,
+    query = select(app.id, app.club_id, Club.name.label("title"), Club.icon_key, Club.colour_key, app.submitted_at,
                    app.review_comments.label("comments"), key.label("event_key")).join(
         Club, Club.id == app.club_id,
     ).join(AcademicYear, AcademicYear.id == Club.academic_year_id).where(

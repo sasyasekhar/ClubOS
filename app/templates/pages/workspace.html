@@ -22,5 +22,8 @@
 {% if page in ("approvals", "clubs", "club") %}
 {% call dialog("workspace-detail","Details",cancel="Close") %}<div id="workspace-detail-content" class="flow"></div>{% endcall %}
 {% endif %}
+{% if page in ("clubs", "club") %}
+{% call dialog("club-appearance","Customize club appearance","Save appearance") %}<div id="club-appearance-content" class="flow"></div>{% endcall %}
+{% endif %}
 {% call dialog("confirm-operation","Confirm action","Confirm") %}<p id="confirmation-copy"></p>{% endcall %}
 {% endblock %}

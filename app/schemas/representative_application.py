@@ -4,13 +4,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 
+from app.schemas.club import ClubIdentity
 from app.models.representative_application import RepresentativeApplicationStatus
 
 
 MAX_REPRESENTATIVE_PAGE_SIZE = 50
 
 
-class RepresentativePosition(BaseModel):
+class RepresentativePosition(ClubIdentity):
     club_id: UUID
     academic_year_id: UUID
     name: str
@@ -34,7 +35,11 @@ class ReviewedRepresentativeApplicationResponse(RepresentativeApplicationRespons
     reviewed_by_account_id: UUID | None
 
 
-class RepresentativeApplicantResponse(ReviewedRepresentativeApplicationResponse):
+class StudentApplicationListing(RepresentativeApplicationResponse, ClubIdentity):
+    club_name: str
+
+
+class RepresentativeApplicantResponse(ReviewedRepresentativeApplicationResponse, ClubIdentity):
     applicant_name: str
     can_review: bool
     can_select: bool

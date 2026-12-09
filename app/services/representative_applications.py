@@ -22,7 +22,7 @@ from app.schemas.representative_application import (
     RepresentativeApplicationResponse,
     RepresentativeApplicationReviewRequest,
     RepresentativePage,
-    RepresentativePosition,
+    RepresentativePosition, StudentApplicationListing,
     ReviewedRepresentativeApplicationResponse,
 )
 from app.services.academic_year_write_guard import expired_completion_window, lock_club_for_year_write, require_completion_window_open
@@ -145,7 +145,7 @@ def list_representative_positions(
         ).exists()
         expired = expired_completion_window(AcademicYear.id)
         query = (
-            select(Club.id.label("club_id"), Club.academic_year_id, Club.name, Club.description, Club.category)
+            select(Club.id.label("club_id"), Club.academic_year_id, Club.name, Club.description, Club.category, Club.icon_key, Club.colour_key)
             .join(AcademicYear, and_(
                 AcademicYear.id == Club.academic_year_id, AcademicYear.school_id == Club.school_id,
             ))
@@ -170,11 +170,13 @@ def list_representative_positions(
 
 def list_student_representative_applications(
     db: Session, student: Account, *, limit: int, after: UUID | None, application_id: UUID | None = None,
-) -> RepresentativePage[RepresentativeApplicationResponse]:
+) -> RepresentativePage[StudentApplicationListing]:
     _require_page_limit(limit)
     with _application_operation(db):
         school_id = _student_school(db, student)
-        query = select(RepresentativeApplication).where(
+        query = select(RepresentativeApplication, Club.name, Club.icon_key, Club.colour_key).join(
+            Club, Club.id == RepresentativeApplication.club_id,
+        ).where(Club.school_id == school_id,
             RepresentativeApplication.school_id == school_id,
             RepresentativeApplication.applicant_account_id == student.id,
         )
@@ -182,9 +184,12 @@ def list_student_representative_applications(
             query = query.where(RepresentativeApplication.id == application_id)
         if after is not None:
             query = query.where(RepresentativeApplication.id > after)
-        rows = db.scalars(query.order_by(RepresentativeApplication.id).limit(limit + 1)).all()
-        items = [RepresentativeApplicationResponse.model_validate(row) for row in rows[:limit]]
-        return RepresentativePage[RepresentativeApplicationResponse](
+        rows = db.execute(query.order_by(RepresentativeApplication.id).limit(limit + 1)).all()
+        items = [StudentApplicationListing(
+            **RepresentativeApplicationResponse.model_validate(application).model_dump(),
+            club_name=name, icon_key=icon, colour_key=colour,
+        ) for application, name, icon, colour in rows[:limit]]
+        return RepresentativePage[StudentApplicationListing](
             items=items, next_cursor=items[-1].id if len(rows) > limit else None,
         )
 
@@ -218,7 +223,7 @@ def list_club_representative_applications(
         items = [
             RepresentativeApplicantResponse(
                 **ReviewedRepresentativeApplicationResponse.model_validate(application).model_dump(),
-                applicant_name=name, can_review=writable and application.generation == club.representative_generation and application.status == RepresentativeApplicationStatus.PENDING,
+                icon_key=club.icon_key, colour_key=club.colour_key, applicant_name=name, can_review=writable and application.generation == club.representative_generation and application.status == RepresentativeApplicationStatus.PENDING,
                 can_select=writable and vacant and application.generation == club.representative_generation and active and role == AccountType.STUDENT and application.status == RepresentativeApplicationStatus.PENDING,
             )
             for application, name, active, role in rows[:limit]

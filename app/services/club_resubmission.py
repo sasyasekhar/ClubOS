@@ -18,7 +18,7 @@ from app.models.enums import (
     ClubRole,
     MembershipStatus,
 )
-from app.schemas.club import ClubRegistrationRequest
+from app.schemas.club import ClubRequest
 from app.services.academic_year_write_guard import lock_club_for_year_write, require_completion_window_open
 from app.services.club_registration import ClubRequestError
 from app.services.operation_receipts import find_receipt, stage_receipt
@@ -28,7 +28,7 @@ def resubmit_club(
     db: Session,
     student: Account,
     club_id: UUID,
-    data: ClubRegistrationRequest,
+    data: ClubRequest,
     idempotency_key: UUID,
 ):
     if (

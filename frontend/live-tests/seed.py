@@ -84,11 +84,12 @@ def seed_redesign(db):
     school.name = "Cedar Grove School"
     year.name = "2026 Academic Year"
     club.name = "Nature Club"
+    club.icon_key, club.colour_key = "leaf", "olive"
     club.description = "Explore the plants and wildlife on campus through fieldwork, citizen science and weekly garden projects."
     other = Club(school_id=school.id, academic_year_id=year.id, created_by=student.id,
-                 name="Art Club", category="Creative arts", status=ClubStatus.ACTIVE)
+                 name="Art Club", category="Creative arts", status=ClubStatus.ACTIVE, icon_key="palette", colour_key="terracotta")
     represented = Club(school_id=school.id, academic_year_id=year.id, created_by=student.id,
-                       name="Robotics Club", category="Technology", status=ClubStatus.ACTIVE)
+                       name="Robotics Club", category="Technology", status=ClubStatus.ACTIVE, icon_key="bot", colour_key="stone")
     db.add_all([other, represented])
     db.flush()
     db.add(ClubMembership(club_id=represented.id, account_id=student.id, role=ClubRole.STUDENT_REP,

@@ -1,0 +1,95 @@
+{
+  "icons": [
+    "users-round",
+    "flask-conical",
+    "microscope",
+    "atom",
+    "calculator",
+    "sigma",
+    "bot",
+    "cpu",
+    "laptop",
+    "code-xml",
+    "book-open",
+    "library-big",
+    "pen-tool",
+    "messages-square",
+    "theater",
+    "music",
+    "headphones",
+    "audio-lines",
+    "camera",
+    "film",
+    "palette",
+    "brush",
+    "pencil",
+    "ruler",
+    "trophy",
+    "dumbbell",
+    "goal",
+    "bike",
+    "leaf",
+    "sprout",
+    "recycle",
+    "hand-heart",
+    "heart-handshake",
+    "flag",
+    "lightbulb",
+    "telescope",
+    "globe",
+    "compass",
+    "graduation-cap",
+    "school",
+    "puzzle",
+    "rocket",
+    "shapes",
+    "megaphone",
+    "newspaper",
+    "mountain",
+    "trees",
+    "volleyball",
+    "satellite"
+  ],
+  "colours": {
+    "forest": [
+      "Forest green",
+      "#365747",
+      "#E1EBDD"
+    ],
+    "gold": [
+      "Antique gold",
+      "#A47829",
+      "#F7EAC6"
+    ],
+    "terracotta": [
+      "Terracotta",
+      "#A34E38",
+      "#F3DFD6"
+    ],
+    "olive": [
+      "Olive",
+      "#748650",
+      "#E8EDDB"
+    ],
+    "earth": [
+      "Earth brown",
+      "#886044",
+      "#EEE0D3"
+    ],
+    "rose": [
+      "Muted rose",
+      "#A35E76",
+      "#F2E0E6"
+    ],
+    "amber": [
+      "Amber",
+      "#BF702E",
+      "#F6E5D0"
+    ],
+    "stone": [
+      "Stone grey",
+      "#626961",
+      "#E6E9E2"
+    ]
+  }
+}

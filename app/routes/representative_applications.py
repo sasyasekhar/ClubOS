@@ -12,7 +12,7 @@ from app.schemas.representative_application import (
     RepresentativeApplicationResponse,
     RepresentativeApplicationReviewRequest,
     RepresentativePage,
-    RepresentativePosition,
+    RepresentativePosition, StudentApplicationListing,
     ReviewedRepresentativeApplicationResponse,
 )
 from app.security.permissions import require_roles
@@ -54,7 +54,7 @@ def my_representative_applications(
     after: UUID | None = None,
     student: Account = Depends(require_student),
     db: Session = Depends(get_db),
-) -> RepresentativePage[RepresentativeApplicationResponse]:
+) -> RepresentativePage[StudentApplicationListing]:
     response.headers.update(PRIVATE_HEADERS)
     try:
         return list_student_representative_applications(db, student, limit=limit, after=after, application_id=application_id)

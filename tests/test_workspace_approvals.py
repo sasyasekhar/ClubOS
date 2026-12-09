@@ -155,3 +155,38 @@ def test_other_approval_tabs_use_existing_club_and_position_decisions(client, sc
     assert item["comments"] == "Try again next year."
     assert client.post(f"/notifications/{item['event_key']}/read", headers=student).status_code == 204
     assert client.get(positions, headers=student).json()["REJECTED"]["items"] == []
+
+
+def test_club_edit_targets_follow_revision_state_and_are_private(client, scenario):
+    with SessionLocal.begin() as db:
+        club, activity, (published,) = add_activity(db, scenario, Status.APPROVED)
+    path = f"/workspace/clubs/{club}/details"
+
+    def items(role):
+        response = client.get(path, headers=scenario.auth(role))
+        assert response.status_code == 200, response.text
+        return response.json()["activities"]["items"]
+
+    assert items("student")[0]["can_replace"]
+    source = draft_path(club, activity, published)
+    values = {"title":"Revised field plan", "description":"New plan", "activity_date":"2026-11-30"}
+    for role in ("teacher", "replacement", "other_teacher"):
+        response = client.post(source + "/replace", headers={**scenario.auth(role), "Idempotency-Key":str(uuid4())}, json=values)
+        assert response.status_code == 403
+    student = scenario.auth("student")
+    result = client.post(source + "/replace", headers={**student,"Idempotency-Key":str(uuid4())}, json=values)
+    assert result.status_code == 201, result.text
+    draft = result.json()["revision_id"]
+    rows = {entry["status"]:entry for entry in items("student")}
+    assert rows["DRAFT"]["edit_revision_id"] == draft
+    assert rows["APPROVED"]["edit_revision_id"] == draft
+    for role in ("teacher", "replacement"):
+        published_row, = items(role)
+        assert "edit_revision_id" not in published_row
+        assert str(published) == published_row["revision_id"]
+
+    assert client.post(draft_path(club,activity,draft) + "/submit", headers=student).status_code == 200
+    rows = {entry["status"]:entry for entry in items("student")}
+    for status in ("APPROVED", "PENDING"):
+        assert rows[status]["edit_revision_id"] is None
+        assert not rows[status]["can_replace"]

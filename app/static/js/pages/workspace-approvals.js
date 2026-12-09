@@ -1,6 +1,6 @@
 import { closeDialog } from "../core/layout.js";
 import { byId, button, element, link, message, pageURL, query, request, section } from "../core/workspace-ui.js";
-import { dateLabel } from "../components/workspace-cards.js";
+import { applyStatusStyle, clubSymbol, dateLabel, icon } from "../components/workspace-cards.js";
 import { dialogLoading, workspaceDialog } from "../components/workspace-dialog.js";
 import { activityEditor, saveBeforeLeaving } from "./activity-editor.js";
 import { activityDetails, revisionURL } from "./workspace-activity-details.js";
@@ -24,7 +24,7 @@ const emptySection = {
 };
 const finalStatuses = ["APPROVED", "ACTIVE", "SELECTED", "REJECTED"];
 
-function correctionModal(trigger, row) {
+export function correctionModal(trigger, row) {
   const url = revisionURL(row);
   workspaceDialog(trigger, "Make changes", async (content, signal, closer) => {
     const loading = dialogLoading(content);
@@ -36,7 +36,8 @@ function correctionModal(trigger, row) {
     if (signal.aborted) return;
     loading.remove();
     content.append(element("h3", row.title));
-    feedback(content, row);
+    const review = source.reviews.items.find(item => item.decision === "CHANGES_REQUESTED");
+    feedback(content, {...row, comments:row.comments || review?.comments});
     if (source.correction_draft_id && draft.status !== "DRAFT") {
       content.append(element("p", "This correction was already submitted. Refresh to see the latest status."));
       return;
@@ -66,7 +67,8 @@ function feedback(parent, row) {
   const copy = row.comments || row.deadline_reason;
   if (!copy && !row.reviewer) return;
   const details = element("section", null, "review-feedback flow");
-  details.append(element("h4", "Review feedback"));
+  applyStatusStyle(details, row.status || (row.deadline_reason ? "REJECTED" : ""));
+  details.append(element("h3", "Review feedback"));
   if (copy) details.append(element("p", copy, "activity-description"));
   if (row.reviewer) details.append(element("p", [row.reviewer, dateLabel(row.reviewed_at)].filter(Boolean).join(" · "), "record-meta"));
   parent.append(details);
@@ -84,7 +86,7 @@ function approvalDetail(trigger, tab, status, row) {
       if (row.description) content.append(element("p", row.description, "activity-description"));
       if (row.category) content.append(element("p", row.category, "record-meta"));
     }
-    feedback(content, row);
+    feedback(content, {...row, status});
     if (tab !== "activities") {
       const url = tab === "positions" ? pageURL("applications",{application:row.id}) : pageURL("club",{club:row.club_id});
       content.append(link(status === "CHANGES_REQUESTED" && tab === "clubs" ? "Revise club request" :
@@ -154,6 +156,9 @@ export function approvalsPage() {
       panel.append(tabEmpty);
       for (const status of statuses) {
         const group = section(headings[status], panel);
+        const symbol = applyStatusStyle(group,status);
+        const heading = group.querySelector("h2");
+        heading.prepend(icon(symbol));
         const list = element("div", null, "approval-list");
         const empty = element("p", emptySection[status], "empty-state");
         group.append(list, empty);
@@ -182,7 +187,9 @@ export function approvalsPage() {
             const card = element("article", null, "compact-row approval-row");
             const copy = element("div", null, "row-content");
             const actions = element("div", null, "actions");
-            copy.append(element("h3", row.title));
+            const title=element("h3", row.title, "approval-record-title");
+            title.prepend(clubSymbol(row));
+            copy.append(title);
             const meta = [row.club_name, dateLabel(row.submitted_at || row.activity_date)].filter(Boolean).join(" · ");
             if (meta) copy.append(element("p", meta));
             actions.append(button("View more", event => approvalDetail(event.currentTarget, tab, status, row), "button button--quiet"));
@@ -196,10 +203,15 @@ export function approvalsPage() {
                   await request("/notifications/" + row.event_key + "/read", {method:"POST"});
                   if (ticket !== generation) return;
                   const focusWasOnRow = card.contains(document.activeElement) || document.activeElement === document.body;
-                  card.remove();
-                  updateSection();
+                  card.inert=true;
+                  card.dataset.dismissing="";
+                  const exits=card.getAnimations();
+                  void Promise.allSettled(exits.map(animation=>animation.finished)).then(()=>{
+                    card.remove();
+                    updateSection();
+                  });
                   if (focusWasOnRow) {
-                    const target = list.querySelector("button") || group.querySelector("h2");
+                    const target = list.querySelector("article:not([inert]) button") || group.querySelector("h2");
                     if (target.tagName === "H2") target.tabIndex = -1;
                     target.focus();
                   }

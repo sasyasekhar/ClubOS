@@ -105,6 +105,9 @@ class Club(Base):
         nullable=True,
     )
 
+    icon_key: Mapped[str] = mapped_column(String(40), server_default="users-round")
+    colour_key: Mapped[str] = mapped_column(String(20), server_default="forest")
+
     category: Mapped[str] = mapped_column(
         String(100),
         nullable=False,

@@ -182,6 +182,7 @@ def test_historical_publications_keep_approved_visibility_and_retention_filters(
     assert response.json() == {"items": [{
         "activity_id": str(visible.activity_id), "revision_id": str(visible.revision_id), "revision_number": 1,
         "club_id": str(visible.club_id), "club_name": "Robotics Club", "title": "Published",
+        "icon_key": "users-round", "colour_key": "forest",
         "description": "An activity description", "category": "STEM", "activity_date": "2026-11-25",
     }], "next_cursor": None}
 

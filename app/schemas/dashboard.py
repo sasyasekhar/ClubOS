@@ -4,11 +4,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.club import ClubIdentity
 from app.models.enums import (
     AccountType, ActivityReviewDecision, ActivityRevisionStatus, ClubRole, ClubStatus, MembershipStatus, ReviewMode,
 )
 from app.schemas.activity import ActivityAttachmentResponse, PublishedActivity
-from app.schemas.representative_application import RepresentativeApplicationResponse, RepresentativePage
+from app.schemas.representative_application import StudentApplicationListing, RepresentativePage
 from app.schemas.teacher_invitation import PendingTeacherInvitation
 
 
@@ -35,7 +36,7 @@ class RevisionDetailQuery(BaseModel):
     reviews_after: UUID | None = None
 
 
-class DashboardClub(BaseModel):
+class DashboardClub(ClubIdentity):
     club_id: UUID
     academic_year_id: UUID
     name: str
@@ -44,7 +45,7 @@ class DashboardClub(BaseModel):
     status: ClubStatus
 
 
-class DashboardMembership(BaseModel):
+class DashboardMembership(ClubIdentity):
     membership_id: UUID
     club_id: UUID
     club_name: str
@@ -55,7 +56,7 @@ class DashboardMembership(BaseModel):
     end_date: date | None
 
 
-class DashboardRevision(BaseModel):
+class DashboardRevision(ClubIdentity):
     revision_id: UUID
     activity_id: UUID
     club_id: UUID
@@ -95,7 +96,7 @@ class MemberDashboard(BaseModel):
 
 class StudentDashboard(MemberDashboard):
     role: Literal[AccountType.STUDENT] = AccountType.STUDENT
-    representative_applications: RepresentativePage[RepresentativeApplicationResponse]
+    representative_applications: RepresentativePage[StudentApplicationListing]
     activity_revisions: DashboardPage[DashboardRevision]
 
 

@@ -1,7 +1,9 @@
+import { chooseClubAppearance } from "../components/club-appearance.js";
 import { dialogLoading, workspaceDialog } from "../components/workspace-dialog.js";
+import { correctionModal } from "./workspace-approvals.js";
 import { publicationDialog, revisionURL } from "./workspace-activity-details.js";
 import { activityEditor } from "./activity-editor.js";
-import {badge, clubCard, disclosure, icon, dateLabel} from "../components/workspace-cards.js";
+import {applyStatusStyle, badge, clubCard, clubSymbol, disclosure, icon, dateLabel} from "../components/workspace-cards.js";
 import { authFetch } from "../session.js";
 import { action, button, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
 
@@ -17,14 +19,17 @@ export function withCursor(url, name = "after", apiName = "after") {
 }
 const revisionLink = (club, data) => pageURL("revision",{club,activity:data.activity_id,revision:data.revision_id});
 export function publication(parent, row) {
-  record(parent,row.title,[row.club_name,row.activity_date,row.category,row.description].filter(Boolean).join(" · "));
+  const item=record(parent,row.title,[row.club_name,row.activity_date,row.category,row.description].filter(Boolean).join(" · "));
+  const heading=item.querySelector("h3");
+  heading.classList.add("club-identity-heading");
+  heading.prepend(clubSymbol(row));
 }
 export function revisionRow(parent,row) {
   const card=element("article",null,"compact-row");
   const content=element("div",null,"row-content");
   content.append(element("h3",row.title || "Untitled draft"),
     element("p",[row.club_name,dateLabel(row.submitted_at || row.activity_date)].filter(Boolean).join(" · ")));
-  card.append(content,badge(row.status),link("View revision",revisionLink(row.club_id,row),"button button--secondary"));
+  card.append(clubSymbol(row),content,badge(row.status),link("View revision",revisionLink(row.club_id,row),"button button--secondary"));
   parent.append(card);
 }
 
@@ -36,6 +41,7 @@ function review(parent, url, name, selected = "APPROVED", extra = {}, allowDecis
   const comments = field(form,"comments","Explanation","textarea",{optional:true,max:5000});
   const explanationError = element("p", null, "feedback");
   explanationError.id = comments.id + "-error";
+  explanationError.dataset.tone = "danger";
   explanationError.setAttribute("role", "status");
   comments.setAttribute("aria-describedby", explanationError.id);
   form.append(explanationError);
@@ -108,14 +114,21 @@ export async function revisionPage(ctx) {
   }
   if (ctx.state || ctx.role !== "STUDENT") return;
   if (data.status==="DRAFT") {
-    activityForm(section("Edit activity"),url,club,data,"edit");
+    const editor = section("Edit activity");
+    activityForm(editor,url,club,data,"edit");
+    if (query.get("edit") === "1") editor.querySelector("input").focus();
     const form = formFor(section("Optional attachment"),"Upload attachment");
     field(form,"file","File (PDF, PNG or JPEG)","file").accept=".pdf,.png,.jpg,.jpeg";
     action(form,"Upload attachment",() => ({url:url+"/attachments",body:new FormData(form),replay:true}));
 
   } else if (data.status==="CHANGES_REQUESTED" || data.is_published) {
     const mode = data.is_published ? "replace" : "correct";
-    activityForm(section(data.is_published ? "Prepare a replacement" : "Correct this activity"),url+"/"+mode,club,data,mode);
+    const editor = section(data.is_published ? "Prepare a replacement" : "Correct this activity");
+    activityForm(editor,url+"/"+mode,club,data,mode);
+    if (query.get("edit") === "1") {
+      editor.querySelector("input").focus();
+      editor.scrollIntoView({block:"start"});
+    }
   }
   if (data.is_published) {
     const previous = section("Previous published version");
@@ -164,7 +177,21 @@ export function teacherPicker(form) {
 }
 function clubForm(parent, existing) {
   const form=formFor(parent,"Club request");
-  field(form,"name","Club name","text",{min:2,max:150,value:existing?.name});
+  const name = field(form,"name","Club name","text",{min:2,max:150,value:existing?.name});
+  let appearance;
+  if (!existing) {
+    const choices = element("div",null,"actions appearance-trigger");
+    const preview = clubSymbol({});
+    const customize = button("Customize club appearance",event=>{
+      chooseClubAppearance(event.currentTarget,{...appearance,name:name.value}, selection=>{
+        appearance=selection;
+        choices.firstElementChild.replaceWith(clubSymbol(selection));
+      });
+    });
+    customize.setAttribute("aria-haspopup","dialog");
+    choices.append(preview,customize);
+    form.append(choices);
+  }
   field(form,"description","Description (optional)","textarea",{optional:true,max:5000,value:existing?.description});
   field(form,"category","Club category","text",{min:2,max:100,value:existing?.category});
   const mode=field(form,"teacher_mode","Teacher support","select",{choices:[["choose","Choose a teacher"],["request","Request a teacher"]],value:"choose"});
@@ -173,7 +200,7 @@ function clubForm(parent, existing) {
   mode.addEventListener("change",()=>{picker.hidden=mode.value==="request"; teacher.required=!picker.hidden;});
   action(form,existing?"Resubmit club":"Request club", data=>({
     url:existing?"/clubs/"+existing.club_id+"/resubmit":"/clubs",
-    body:{name:data.name,description:data.description,category:data.category,teacher_account_id:mode.value==="choose"?data.teacher_account_id:null,request_teacher:mode.value==="request"},
+    body:{name:data.name,description:data.description,category:data.category,teacher_account_id:mode.value==="choose"?data.teacher_account_id:null,request_teacher:mode.value==="request",...(appearance && {appearance})},
     confirm:mode.value==="request"?`Request “${data.name}” and ask the administrator to find a teacher?`:`Submit “${data.name}” with ${teacher.selectedOptions[0].text} as the invited teacher?`,replay:true,
     next:r=>pageURL("club",{club:r.id}),
   }));
@@ -187,8 +214,20 @@ function clubLink(club, label = "View", style = "button button--secondary") {
 function compactClub(parent, club) {
   const row = element("article",null,"compact-row");
   const info = element("div",null,"row-content");
-  info.append(element("h3",club.name),element("p",club.category));
-  row.append(info,clubLink(club));
+  const category = element("p",club.category,"directory-category");
+  const categorySymbols = [
+    [/science|stem|math/i,"flask-conical","olive"], [/robot|tech|comput/i,"cpu","stone"],
+    [/art|music|film|drama/i,"palette","terracotta"], [/sport|fitness/i,"trophy","gold"],
+    [/environment|nature|garden/i,"leaf","olive"], [/literat|reading/i,"book-open","earth"],
+  ];
+  const theme = categorySymbols.find(([pattern])=>pattern.test(club.category || ""));
+  if (theme) {
+    category.dataset.colour=theme[2];
+    category.prepend(icon(theme[1],"clubs"));
+  }
+  info.append(element("h3",club.name),category);
+  row.classList.add("directory-club");
+  row.append(clubSymbol(club),info,clubLink(club));
   parent.append(row);
 }
 
@@ -219,27 +258,50 @@ function showRepresentedClubs(trigger, first) {
   });
 }
 
+function pencil(label, target) {
+  const style = "button button--quiet icon-button contextual-edit";
+  const control = typeof target === "string" ? link(null,target,style) : button(null,target,style);
+  control.title = label;
+  control.setAttribute("aria-label",label);
+  control.append(icon("pencil"));
+  return control;
+}
+
 function activityPreview(parent, row, options = {}) {
   const card = element("article",null,options.showClub ? "activity-preview recent-activity" : "activity-preview");
   const heading = element("div",null,"section-heading");
   const title = element("div",null,"flow activity-title");
-  title.append(element("h3",row.title));
+  const activityHeading = element("div",null,"contextual-heading");
+  activityHeading.append(element("h3",row.title || "Untitled draft"));
+  if (row.edit_revision_id || row.can_replace) {
+    const target = row.status === "CHANGES_REQUESTED"
+      ? event => correctionModal(event.currentTarget,row)
+      : pageURL("revision", {club:row.club_id,activity:row.activity_id,revision:row.edit_revision_id || row.revision_id,
+                            edit:"1"});
+    activityHeading.append(pencil("Edit activity",target));
+  }
+  title.append(activityHeading);
   heading.append(title);
   const pending = row.status === "PENDING";
   if (pending) {
     const pill = element("span","Awaiting approval · Unpublished","status-pill");
     pill.dataset.status = "PENDING";
+    applyStatusStyle(pill,"CHANGES_REQUESTED");
     heading.append(pill);
+  } else if (["DRAFT","CHANGES_REQUESTED"].includes(row.status)) {
+    heading.append(badge(row.status));
   }
   const time = element("time",dateLabel(row.activity_date),"record-meta");
-  time.dateTime = row.activity_date;
+  if (row.activity_date) time.dateTime = row.activity_date;
   const meta = element("p",null,"record-meta");
-  if (options.showClub) meta.append(row.club_name + " · ");
+  if (options.showClub) meta.append(clubSymbol(row),row.club_name + " · ");
   meta.append(time);
-  title.append(meta);
+  if (row.activity_date || options.showClub) title.append(meta);
   const actions = element("div",null,"actions");
-  actions.append(button(options.showClub ? "View more" : "View details",
-    event => publicationDialog(event.currentTarget,row,options.representative),"button button--quiet"));
+  const view = button(options.showClub ? "View more" : "View details",
+    event => publicationDialog(event.currentTarget,row,options.representative),"button button--quiet");
+  view.append(icon("right"));
+  actions.append(view);
   if (pending && options.canReview) {
     const url = revisionURL(row) + "/review";
     const form = formFor(actions,"Approve " + row.title);
@@ -252,7 +314,9 @@ function activityPreview(parent, row, options = {}) {
     }));
     card.dataset.reviewable = "";
   }
-  card.append(heading,element("p",row.description,"activity-excerpt"),actions);
+  card.append(heading);
+  if (row.description) card.append(element("p",row.description,"activity-excerpt"));
+  if (row.status !== "DRAFT") card.append(actions);
   parent.append(card);
 }
 
@@ -277,21 +341,70 @@ async function memberClubs(ctx) {
   grid.append(left);
   root.append(grid);
   const ownActivity = section("Your recent activities",left);
+  const count=element("span",String(recent.own_count),"activity-count");
+  count.setAttribute("aria-label",recent.own_count+" activities");
+  ownActivity.querySelector("h2").append(count);
   const otherActivity = section("Recent activities from other clubs",left);
   paged(ownActivity,{items:recent.own},(p,row)=>activityPreview(p,row,{showClub:true,representative:true}));
   paged(otherActivity,{items:recent.other},(p,row)=>activityPreview(p,row,{showClub:true}));
   const school = section("Your school clubs",grid);
   school.id = "school-clubs-directory";
   const filters = disclosure(school,"Find a club",query.has("q"));
+  filters.classList.add("directory-search");
+  filters.querySelector("summary").prepend(icon("search"));
   const search = formFor(filters,"Find a school club");
   const term = field(search,"q","Club name","search",{optional:true,value:query.get("q") || "",max:100});
-  const submitSearch = element("button","Search","button button--secondary");
-  search.append(submitSearch);
-  search.addEventListener("submit", event => {
-    event.preventDefault();
-    location.assign(pageURL("clubs",{view:"explore",...(term.value.trim() && {q:term.value.trim()})}));
-  });
-  paged(school,schools,compactClub,"school_after");
+  const results = element("div",null,"record-list");
+  const status = element("p",null,"feedback");
+  status.setAttribute("role","status");
+  const retry = button("Retry search",()=>searchClubs(0));
+  retry.hidden=true;
+  let cursor, timer, generation = 0;
+  let inFlight;
+  const more = button("Load more clubs",()=>void load(generation,cursor));
+  function render(data, append) {
+    if (!append) results.replaceChildren();
+    data.items.forEach(club=>compactClub(results,club));
+    cursor=data.next_cursor;
+    more.hidden=!cursor;
+    status.textContent=results.childElementCount ? "" : "No clubs found.";
+  }
+  async function load(ticket, after) {
+    const controller = new AbortController();
+    inFlight=controller;
+    more.disabled=true;
+    status.textContent="Loading clubs…";
+    retry.hidden=true;
+    results.setAttribute("aria-busy","true");
+    const params=new URLSearchParams({q:term.value.trim()});
+    if (after) params.set("after",after);
+    try {
+      const data=await request("/workspace/school-clubs?"+params,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
+      if (ticket===generation) render(data,Boolean(after));
+    } catch(error) {
+      if (ticket===generation) {
+        status.textContent=message(error);
+        retry.hidden=false;
+      }
+    } finally {
+      if (ticket===generation) { more.disabled=false; results.removeAttribute("aria-busy"); }
+    }
+  }
+  function searchClubs(delay) {
+    const ticket=++generation;
+    clearTimeout(timer);
+    inFlight?.abort();
+    cursor=null;
+    more.hidden=true;
+    results.replaceChildren();
+    status.textContent="Loading clubs…";
+    if (delay) timer=setTimeout(()=>load(ticket),delay);
+    else void load(ticket);
+  }
+  term.addEventListener("input",()=>searchClubs(200));
+  search.addEventListener("submit",event=>{event.preventDefault();searchClubs(0);});
+  school.append(results,more,status,retry);
+  render(schools,false);
   if (query.get("view") === "explore") school.scrollIntoView();
   if (ctx.role !== "STUDENT") return;
   if (["requests","applications"].includes(query.get("view"))) {
@@ -341,6 +454,7 @@ export async function clubsPage(ctx) {
   const records=[];
   paged(panel,requests,(p,row)=>{
     const item=record(p,row.name,readable(row.status));records.push([item,row]);
+    item.querySelector("h3").prepend(clubSymbol(row));
     item.append(link("Manage representatives",pageURL("club",{club:row.id})));
     if(row.rollover || row.status==="ACTIVE") item.append(link("Representative applications",pageURL("applications",{club:row.id})));
     if(row.awaiting_review && (!row.rollover || row.can_approve))
@@ -381,8 +495,31 @@ export async function clubPage(ctx) {
   const heading = element("div",null,"page-heading");
   const title = main.querySelector("h1");
   title.textContent = data.name;
-  heading.append(title);
-  details.append(heading);
+  const clubTitle = element("div",null,"contextual-heading");
+  const identity = clubSymbol(data);
+  const appearanceStatus = element("p",null,"feedback");
+  appearanceStatus.setAttribute("role","status");
+  appearanceStatus.dataset.tone="success";
+  clubTitle.append(identity,title);
+  if (data.can_add) {
+    const customize = pencil("Customize club appearance",event=>{
+      chooseClubAppearance(event.currentTarget,data,async (selection,key)=>{
+        await request("/clubs/"+club+"/appearance",{method:"PUT",
+          headers:{"Content-Type":"application/json","Idempotency-Key":key},body:JSON.stringify(selection)});
+        Object.assign(data,selection);
+        identity.dataset.colour=selection.colour_key;
+        identity.replaceChildren(icon(selection.icon_key,"clubs"));
+        appearanceStatus.textContent="Club appearance saved.";
+      });
+    });
+    customize.setAttribute("aria-haspopup","dialog");
+    clubTitle.append(customize);
+  }
+  if (abilities.resubmit) clubTitle.append(pencil("Edit club details", event => {
+    workspaceDialog(event.currentTarget,"Edit club details",content => clubForm(content,data));
+  }));
+  heading.append(clubTitle);
+  details.append(heading,appearanceStatus);
   if (data.status !== "ACTIVE") details.append(badge(data.status));
   details.append(element("p",data.description || "This club has no description yet.","club-description"));
   const reps = element("dl",null,"club-representatives");
@@ -408,10 +545,9 @@ export async function clubPage(ctx) {
     },"button button--primary"));
   }
   paged(feed,data.activities,(p,row)=>activityPreview(p,row,{canReview:data.can_review,representative:data.represented}),"feed_after");
-  const supports = abilities.request_teacher || abilities.invite || abilities.resubmit;
+  const supports = abilities.request_teacher || abilities.invite;
   const actions = supports ? disclosure(details,"Club actions",data.status !== "ACTIVE") : null;
   if (actions) actions.classList.add("club-support-actions");
-  if (abilities.resubmit) clubForm(actions,data);
   if (data.status === "ACTIVE") root.classList.add("club-layout");
   if(abilities.request_teacher) {
     mutation(section("Teacher support",actions),"Request a teacher",{url:"/clubs/"+club+"/teacher-assistance",replay:true,
@@ -436,6 +572,8 @@ export async function applicationsPage(ctx) {
     const club=identifier("club"), url="/clubs/"+club+"/representative-applications";
     paged(section("Club applications"),await request(withCursor(url)),(p,a)=>{
       const row=record(p,a.applicant_name,readable(a.status));
+      row.querySelector("h3").classList.add("club-identity-heading");
+      row.querySelector("h3").prepend(clubSymbol(a));
       if(a.can_review) review(row,url+"/"+a.id+"/review",a.applicant_name,"SELECTED",{},value=>value!=="SELECTED" || a.can_select);
     });
   } else {
@@ -444,7 +582,13 @@ export async function applicationsPage(ctx) {
       const row=record(p,item.name,item.description);
       mutation(row,"Apply to represent club",{url:"/clubs/"+item.club_id+"/representative-applications",confirm:"Apply to represent "+item.name+"?",replay:true});
     });
-    paged(section("My applications"),await request(withCursor("/clubs/my-representative-applications"+(query.has("application")?"?application_id="+identifier("application"):""),"applications_after")),(p,a)=>record(p,"Representative application",readable(a.status)+" · "+(a.review_comments || a.club_id)).append(link("View club",pageURL("club",{club:a.club_id}))),"applications_after");
+    paged(section("My applications"),await request(withCursor("/clubs/my-representative-applications"+(query.has("application")?"?application_id="+identifier("application"):""),"applications_after")),(p,a)=>{
+      const item=record(p,a.club_name,readable(a.status)+(a.review_comments ? " · "+a.review_comments : ""));
+      const title=item.querySelector("h3");
+      title.classList.add("club-identity-heading");
+      title.prepend(clubSymbol(a));
+      item.append(link("View club",pageURL("club",{club:a.club_id})));
+    },"applications_after");
   }
 }
 export async function invitationsPage() {

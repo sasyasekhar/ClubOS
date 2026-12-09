@@ -50,7 +50,7 @@ REVISION_FIELDS = (
     ActivityRevision.activity_date,
     ActivityRevision.submitted_at,
     Activity.club_id,
-    Club.name.label("club_name"),
+    Club.name.label("club_name"), Club.icon_key, Club.colour_key,
 )
 REVIEW_FIELDS = (
     ActivityReview.id.label("review_id"),
@@ -105,7 +105,7 @@ def get_dashboard(db: Session, viewer: Account, query: DashboardQuery) -> Dashbo
     role = _viewer_role(viewer)
     membership_query = (
         select(
-            ClubMembership.id.label("membership_id"), ClubMembership.club_id, Club.name.label("club_name"),
+            ClubMembership.id.label("membership_id"), ClubMembership.club_id, Club.name.label("club_name"), Club.icon_key, Club.colour_key,
             Club.academic_year_id, ClubMembership.role, ClubMembership.status,
             ClubMembership.start_date, ClubMembership.end_date,
         )
@@ -168,7 +168,7 @@ def get_dashboard_club(db: Session, viewer: Account, club_id: UUID) -> Dashboard
         related = or_(active_membership, own_invitation & Club.status.not_in((ClubStatus.REJECTED, ClubStatus.ARCHIVED)))
 
     row = db.execute(select(
-        Club.id.label("club_id"), Club.academic_year_id, Club.name, Club.category, Club.description, Club.status,
+        Club.id.label("club_id"), Club.academic_year_id, Club.name, Club.category, Club.description, Club.status, Club.icon_key, Club.colour_key,
     ).where(Club.id == club_id, Club.school_id == viewer.school_id, related)).mappings().one_or_none()
     if row is None:
         raise ActivityError(404, "Club not found.")

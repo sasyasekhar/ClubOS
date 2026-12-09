@@ -69,7 +69,7 @@ def school_clubs(db, viewer, *, after, q, own_only):
     activities = select(func.count()).select_from(Activity).where(Activity.club_id == Club.id)
     publications = select(func.count()).select_from(ActivityRevision).join(Activity).where(
         Activity.club_id == Club.id, ActivityRevision.is_published, ActivityRevision.content_purged_at.is_(None))
-    query = select(Club.id, Club.name, Club.category, Club.status,
+    query = select(Club.id, Club.name, Club.category, Club.status, Club.icon_key, Club.colour_key,
                    case((own, activities.scalar_subquery()), else_=publications.scalar_subquery()).label("activity_count"),
                    own.label("represented"), (~current_student_membership()).label("vacant")).where(
         Club.school_id == viewer.school_id, Club.academic_year_id == year, Club.status == ClubStatus.ACTIVE,

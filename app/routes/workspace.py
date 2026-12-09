@@ -70,7 +70,7 @@ def club_requests(response: Response, after: UUID | None = None, club_id: UUID |
             raise HTTPException(exc.status_code, exc.detail) from exc
     else:
         school_id = viewer.school_id
-    query = select(Club.id, Club.name, Club.status, Club.description, Club.category).where(Club.school_id == school_id)
+    query = select(Club.id, Club.name, Club.status, Club.description, Club.category, Club.icon_key, Club.colour_key).where(Club.school_id == school_id)
     if club_id:
         query = query.where(Club.id == club_id)
     if rollover_only:

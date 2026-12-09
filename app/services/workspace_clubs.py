@@ -2,21 +2,25 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, select, tuple_
+from sqlalchemy import and_, case, func, or_, select, tuple_
+from sqlalchemy.orm import aliased
 
 from app.models import Account, AcademicYear, Activity, ActivityRevision, Club, ClubMembership
-from app.models.enums import AccountType, ClubStatus, MembershipStatus
+from app.models.enums import AccountType, ClubRole, ClubStatus, MembershipStatus
 from app.services.academic_year_write_guard import expired_completion_window
 from app.services.activity_drafts import ActivityError
 from app.services.activity_publications import _publications, current_publication_page, publication_school
 from app.services.dashboard import get_dashboard_club
 
 
-def _active_membership(viewer):
-    return select(ClubMembership.id).where(
+def _active_membership(viewer, role=None):
+    membership = select(ClubMembership.id).where(
         ClubMembership.club_id == Club.id, ClubMembership.account_id == viewer.id,
         ClubMembership.status == MembershipStatus.ACTIVE,
-    ).exists()
+    )
+    if role is not None:
+        membership = membership.where(ClubMembership.role == role)
+    return membership.exists()
 
 
 def recent_activities(db, viewer):
@@ -25,23 +29,47 @@ def recent_activities(db, viewer):
     recent = _activity_feed(school, own).where(own)
     rows = db.execute(recent.order_by(*(column.desc() for column in FEED_ORDER)).limit(3)).mappings()
     return {"own": [dict(row) for row in rows],
+            "own_count": db.scalar(select(func.count()).select_from(recent.subquery())),
             "other": current_publication_page(db, viewer, 3, None, club_scope=~own).items}
 
 
 FEED_ORDER = (Activity.created_at, Activity.id, ActivityRevision.revision_number)
 
 
-def _activity_feed(school, can_see_pending):
-    return _publications(school, include_pending=and_(can_see_pending, ActivityRevision.status == "PENDING")).where(
+def _activity_feed(school, can_see_pending, can_edit=False):
+    pending = and_(can_see_pending, ActivityRevision.status == "PENDING")
+    private = pending
+    if can_edit:
+        other = aliased(ActivityRevision)
+        siblings = select(other.id).where(other.activity_id == Activity.id).correlate(Activity)
+        latest = siblings.order_by(other.revision_number.desc()).limit(1).scalar_subquery()
+        latest_status = select(other.status).where(other.activity_id == Activity.id).correlate(Activity).order_by(
+            other.revision_number.desc(),
+        ).limit(1).scalar_subquery()
+        latest_changes = latest_status == "CHANGES_REQUESTED"
+        draft = siblings.where(other.status == "DRAFT", other.content_purged_at.is_(None)).order_by(
+            other.revision_number.desc(),
+        ).limit(1).scalar_subquery()
+        pending_review = siblings.where(other.status == "PENDING").exists()
+        working = ActivityRevision.status.in_(("DRAFT", "CHANGES_REQUESTED")) & (ActivityRevision.id == latest)
+        private = or_(pending, working)
+        edit = case(
+            (working, ActivityRevision.id),
+            (ActivityRevision.is_published & ~pending_review & ~latest_changes, draft),
+        ).label("edit_revision_id")
+        replace = (ActivityRevision.is_published & draft.is_(None) & ~pending_review & ~latest_changes).label("can_replace")
+    query = _publications(school, include_private=private).where(
         AcademicYear.status == "ACTIVE",
     ).add_columns(ActivityRevision.status, Activity.created_at).order_by(None)
+    return query.add_columns(edit, replace) if can_edit else query
 
 
 def club_details(db, viewer, club_id, after, limit):
     school = publication_school(db, viewer)
-    own = _active_membership(viewer)
+    role = {AccountType.STUDENT: ClubRole.STUDENT_REP, AccountType.TEACHER: ClubRole.TEACHER_REP}.get(viewer.account_type)
+    own = _active_membership(viewer, role)
     club = db.execute(select(
-        Club.id, Club.name, Club.description, Club.category, Club.status,
+        Club.id, Club.name, Club.description, Club.category, Club.status, Club.icon_key, Club.colour_key,
         (AcademicYear.status == "ACTIVE").label("current"),
         (~expired_completion_window(AcademicYear.id)).label("writable"), own.label("represented"),
     ).join(AcademicYear, AcademicYear.id == Club.academic_year_id).where(Club.id == club_id, Club.school_id == school,
@@ -59,7 +87,8 @@ def club_details(db, viewer, club_id, after, limit):
             Account.school_id == school, Account.is_active)).all()
     represented = active and club.represented and viewer.account_type in (AccountType.STUDENT, AccountType.TEACHER)
     can_review = represented and club.writable and viewer.account_type == AccountType.TEACHER
-    feed = _activity_feed(school, represented).where(Club.id == club_id)
+    can_edit = represented and club.writable and viewer.account_type == AccountType.STUDENT
+    feed = _activity_feed(school, represented, can_edit).where(Club.id == club_id)
     if after:
         try:
             stamp, activity, revision = after.split("/")
@@ -75,7 +104,7 @@ def club_details(db, viewer, club_id, after, limit):
         last = rows[limit - 1]
         cursor = f"{last.created_at.isoformat()}/{last.activity_id}/{last.revision_number}"
     return {"id": club.id, "name": club.name, "description": club.description, "category": club.category,
-            "status": club.status, "representatives": dict(reps), "represented": represented,
-            "can_add": represented and club.writable and viewer.account_type == AccountType.STUDENT,
+            "status": club.status, "icon_key": club.icon_key, "colour_key": club.colour_key, "representatives": dict(reps), "represented": represented,
+            "can_add": can_edit,
             "can_review": can_review,
             "activities": {"items": [dict(row) for row in rows[:limit]], "next_cursor": cursor}}

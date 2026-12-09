@@ -1,8 +1,10 @@
 
+from json import loads
+from pathlib import Path
 from uuid import UUID
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from app.models.enums import ClubReviewDecision, ClubStatus
 
 
@@ -17,7 +19,29 @@ Category = Annotated[
 ]
 
 
-class ClubRegistrationRequest(BaseModel):
+APPEARANCE_OPTIONS = loads((Path(__file__).parents[1] / "static/icons/club-appearance.json").read_text())
+
+
+class ClubIdentity(BaseModel):
+    icon_key: str = "users-round"
+    colour_key: str = "forest"
+
+
+class ClubAppearance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    icon_key: str = Field(max_length=40)
+    colour_key: str = Field(max_length=20)
+
+    @field_validator("icon_key", "colour_key")
+    @classmethod
+    def allowed_key(cls, value, info):
+        choices = APPEARANCE_OPTIONS["icons" if info.field_name == "icon_key" else "colours"]
+        if value not in choices:
+            raise ValueError("Choose an available club appearance option.")
+        return value
+
+
+class ClubRequest(BaseModel):
     name: ClubName
     description: str | None = Field(default=None, max_length=5000)
     category: Category
@@ -31,6 +55,10 @@ class ClubRegistrationRequest(BaseModel):
         if self.request_teacher == (self.teacher_account_id is not None):
             raise ValueError("Choose a teacher or request administrator assistance.")
         return self
+
+
+class ClubRegistrationRequest(ClubRequest):
+    appearance: ClubAppearance | None = None
 
 
 class ClubRegistrationResponse(BaseModel):

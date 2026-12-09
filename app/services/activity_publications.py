@@ -40,16 +40,20 @@ def publication_school(db: Session, viewer: Account) -> UUID:
     return viewer.school_id
 
 
-def _publications(school_id: UUID, *, include_pending=None) -> Select:
-    published = and_(ActivityRevision.status == ActivityRevisionStatus.APPROVED, ActivityRevision.is_published)
-    visible = published if include_pending is None else or_(published, include_pending)
+def _publications(school_id: UUID, *, include_private=None) -> Select:
+    published = and_(
+        ActivityRevision.status == ActivityRevisionStatus.APPROVED, ActivityRevision.is_published,
+        ActivityRevision.title.is_not(None), ActivityRevision.description.is_not(None),
+        ActivityRevision.activity_date.is_not(None),
+    )
+    visible = published if include_private is None else or_(published, include_private)
     return (
         select(
             ActivityRevision.activity_id,
             ActivityRevision.id.label("revision_id"),
             ActivityRevision.revision_number,
             Club.id.label("club_id"),
-            Club.name.label("club_name"),
+            Club.name.label("club_name"), Club.icon_key, Club.colour_key,
             ActivityRevision.title,
             ActivityRevision.description,
             ActivityRevision.category,
@@ -68,10 +72,6 @@ def _publications(school_id: UUID, *, include_pending=None) -> Select:
             visible,
             ActivityRevision.content_purged_at.is_(None),
             ActivityRevision.superseded_at.is_(None),
-            # The public view requires retained, complete revision content.
-            ActivityRevision.title.is_not(None),
-            ActivityRevision.description.is_not(None),
-            ActivityRevision.activity_date.is_not(None),
         )
         .order_by(ActivityRevision.activity_date.desc(), ActivityRevision.id.desc())
     )

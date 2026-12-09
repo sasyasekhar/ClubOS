@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from typing import Annotated
 
+from app.schemas.club import ClubIdentity
 from app.models.enums import ActivityRevisionStatus
 
 from pydantic import model_validator
@@ -93,7 +94,7 @@ class ActivityReviewResponse(BaseModel):
     status: ActivityRevisionStatus
 
 
-class PublishedActivity(BaseModel):
+class PublishedActivity(ClubIdentity):
     activity_id: UUID
     revision_id: UUID
     revision_number: int

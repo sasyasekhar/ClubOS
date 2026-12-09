@@ -1,4 +1,4 @@
-import {metrics, heading, icon, dateLabel} from "../components/workspace-cards.js";
+import {applyStatusStyle, metrics, heading, icon, dateLabel} from "../components/workspace-cards.js";
 import { action, element, field, formFor, link, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
 import { withCursor } from "./workspace-records.js";
 
@@ -88,13 +88,16 @@ export function notificationRows(parent, items) {
     const title = titles[item.kind] || "Club update";
     const row=element("div",null,"compact-row"); row.dataset.read=Boolean(item.read_at);
     const dot=element("span",null,"unread-dot"); dot.setAttribute("aria-hidden","true");
-    const symbol=element("span",null,"club-icon"); symbol.append(icon(item.priority===0?"review":"bell"));
+    const symbol=element("span",null,"club-icon notification-tone");
+    const decision=item.kind==="deadline_rejection" ? "REJECTED" : item.decision;
+    const statusIcon=applyStatusStyle(symbol,decision);
+    symbol.append(icon(statusIcon || (item.priority===0 ? "review" : "bell")));
     const content=link(null,item.href,"row-content row-link");
     content.append(element("h3",title + (item.decision ? " · "+readable(item.decision) : "")));
     const time=element("time",dateLabel(item.occurred_at));
     time.dateTime=item.occurred_at; time.title=new Date(item.occurred_at).toLocaleString();
     content.append(element("span",item.read_at ? "Read · " : "Unread · ","sr-only"),time);
-    if(item.deadline) content.append(element("p","Due "+dateLabel(item.deadline)));
+    if(item.deadline) content.append(element("span","Due "+dateLabel(item.deadline),"deadline"));
     row.append(dot,symbol,content);
     if(!item.read_at) {
       const form=formFor(row,"Mark "+title+" as read");

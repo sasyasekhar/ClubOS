@@ -1,16 +1,33 @@
 import { element, link, readable, pageURL } from "../core/workspace-ui.js";
 
-export function icon(name) {
+export function icon(name, sprite = "ui") {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", "20"); svg.setAttribute("height", "20");
   const use = document.createElementNS(svg.namespaceURI, "use");
-  use.setAttribute("href", "/static/icons/ui.svg#" + name); svg.append(use);
+  use.setAttribute("href", "/static/icons/" + sprite + ".svg#" + name); svg.append(use);
   return svg;
+}
+export function clubSymbol(club) {
+  const symbol = element("span",null,"club-identity-icon");
+  symbol.dataset.colour=club.colour_key || "forest";
+  symbol.append(icon(club.icon_key || "users-round","clubs"));
+  return symbol;
+}
+const statusStyles = {
+  APPROVED:["success","check"], ACTIVE:["success","check"], SELECTED:["success","check"],
+  CHANGES_REQUESTED:["warning","info"], REJECTED:["error","close"],
+  PENDING:["neutral","clock"], DRAFT:["neutral","pencil"],
+};
+export function applyStatusStyle(node, status) {
+  const style = statusStyles[status];
+  if (style) node.dataset.semantic = style[0];
+  return style?.[1];
 }
 export function badge(value) {
   const label = element("span", readable(value), "status-pill");
   label.dataset.status = value;
+  applyStatusStyle(label,value);
   return label;
 }
 export function metrics(parent, values) {
@@ -30,7 +47,7 @@ export function heading(parent, title, action) {
 }
 export function clubCard(parent, club, {manage = false} = {}) {
   const card = element("article", null, "club-card");
-  const symbol = element("span", null, "club-icon"); symbol.append(icon("school"));
+  const symbol = clubSymbol(club);
   card.append(symbol, element("h3", club.name || club.club_name), badge(club.status));
   if (club.category) card.append(element("p", club.category));
   if (club.role) card.append(element("p", readable(club.role).replace("rep", "representative")));

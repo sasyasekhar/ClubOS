@@ -155,6 +155,7 @@ def rollover_clubs(
             Club(
                 id=uuid4(), school_id=school_id, academic_year_id=target_year_id,
                 name=club.name, description=club.description, category=club.category,
+                icon_key=club.icon_key, colour_key=club.colour_key,
                 status=ClubStatus.PENDING, rolled_over_from_club_id=club.id, rollover_batch_id=batch_id,
             )
             for club in sources

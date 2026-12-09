@@ -18,6 +18,7 @@ from app.models.enums import (
     MembershipStatus,
 )
 from app.schemas.club import ClubRegistrationRequest
+from app.services.operation_receipts import find_receipt, stage_receipt
 from app.services.academic_year_write_guard import lock_academic_year_for_write, require_completion_window_open
 
 
@@ -39,6 +40,10 @@ def response_for(club: Club, teacher_id: UUID):
 
 
 def existing_request(db, club, student, data):
+    payload = data.model_dump(mode="json")
+    receipt = find_receipt(db, club.id, "CLUB_REGISTRATION_REQUESTED", payload, ClubRequestError)
+    if receipt is None and data.appearance and data.appearance.model_dump() != {"icon_key":"users-round", "colour_key":"forest"}:
+        raise ClubRequestError(409, "Idempotency key was used for another request.")
     original_teacher = db.scalar(
         select(ClubMembership.account_id)
         .where(
@@ -126,6 +131,7 @@ def register_club(
             404, "Selected teacher is not available."
         )
 
+    appearance = data.appearance.model_dump() if data.appearance else {}
     club = Club(
         id=club_id,
         school_id=student.school_id,
@@ -135,6 +141,7 @@ def register_club(
         description=data.description,
         category=data.category,
         status=ClubStatus.PENDING,
+        **appearance,
     )
 
     # Teacher selection is pending until the later
@@ -149,11 +156,12 @@ def register_club(
         action="CLUB_REGISTRATION_REQUESTED",
         entity_type="club",
         entity_id=str(club_id),
-        details={"teacher_account_id": str(teacher.id) if teacher else None},
+        details={"teacher_account_id": str(teacher.id) if teacher else None, **appearance},
     )
 
     try:
         require_completion_window_open(db, year, ClubRequestError)
+        stage_receipt(db, club_id, "CLUB_REGISTRATION_REQUESTED", data.model_dump(mode="json"))
         db.add_all([club, audit])
         db.flush()
         if membership:

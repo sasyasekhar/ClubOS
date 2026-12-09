@@ -9,7 +9,7 @@ from app.models.account import Account
 from app.models.enums import AccountType
 from app.security.permissions import require_roles
 from app.schemas.club import (
-    ClubRegistrationRequest,
+    ClubAppearance, ClubRegistrationRequest, ClubRequest,
     ClubRegistrationResponse,
 )
 from app.services.club_registration import (
@@ -20,6 +20,7 @@ from app.schemas.club import ClubReviewRequest, ClubReviewResponse
 from app.services.club_review import review_club
 
 from app.services.club_resubmission import resubmit_club
+from app.services.club_appearance import update_appearance
 
 
 from app.schemas.teacher_invitation import (
@@ -104,7 +105,7 @@ def create_club_review(
 )
 def resubmit_club_request(
     club_id: UUID,
-    payload: ClubRegistrationRequest,
+    payload: ClubRequest,
     idempotency_key: UUID = Header(alias="Idempotency-Key"),
     student: Account = Depends(
         require_roles(AccountType.STUDENT)
@@ -283,3 +284,16 @@ def rejoin_club_representative(
             status_code=exc.status_code,
             detail=exc.detail,
         ) from exc
+
+
+@router.put("/{club_id}/appearance", response_model=ClubAppearance)
+def set_club_appearance(
+    club_id: UUID, payload: ClubAppearance, response: Response,
+    idempotency_key: UUID = Header(alias="Idempotency-Key"),
+    student: Account = Depends(require_roles(AccountType.STUDENT)), db: Session = Depends(get_db),
+):
+    response.headers.update(PRIVATE_HEADERS)
+    try:
+        return update_appearance(db, student, club_id, payload, idempotency_key)
+    except ClubRequestError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
