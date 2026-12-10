@@ -19,7 +19,7 @@
 <nav class="mobile-destinations" aria-label="Mobile workspace" hidden></nav>
 {% call dialog("more-destinations","More destinations",cancel="Close") %}<nav class="sidebar-nav" id="more-links" aria-label="More destinations"></nav>{% endcall %}
 {% if page == "impersonation" %}<template id="search-template">{% with search_url="/admin/impersonation/eligible-accounts", search_hint="Find a student or teacher at your school." %}{% include "components/account-search.html" %}{% endwith %}</template>{% endif %}
-{% if page in ("approvals", "clubs", "club") %}
+{% if page in ("approvals", "clubs", "club", "overview", "published", "history") %}
 {% call dialog("workspace-detail","Details",cancel="Close") %}<div id="workspace-detail-content" class="flow"></div>{% endcall %}
 {% endif %}
 {% if page in ("clubs", "club") %}

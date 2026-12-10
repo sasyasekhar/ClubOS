@@ -182,17 +182,16 @@ def scenario():
         yield result
     finally:
         with SessionLocal.begin() as db:
-            revisions = select(ActivityRevision.id).where(
-                ActivityRevision.activity_id == result.activity_id
-            )
+            activities = select(Activity.id).where(Activity.club_id == result.club_id)
+            revisions = select(ActivityRevision.id).where(ActivityRevision.activity_id.in_(activities))
             for model in (ActivityAttachment, ActivityReview):
                 db.execute(delete(model).where(model.revision_id.in_(revisions)))
             account_ids = list(result.accounts.values())
             db.execute(delete(AuditLog).where(AuditLog.actor_account_id.in_(account_ids)))
             db.execute(delete(ActivityRevision).where(
-                ActivityRevision.activity_id == result.activity_id
+                ActivityRevision.activity_id.in_(activities)
             ))
-            db.execute(delete(Activity).where(Activity.id == result.activity_id))
+            db.execute(delete(Activity).where(Activity.club_id == result.club_id))
             db.execute(delete(ClubMembership).where(ClubMembership.club_id == result.club_id))
             db.execute(delete(Club).where(Club.id == result.club_id))
             db.execute(delete(SchoolAdmin).where(SchoolAdmin.school_id.in_(school_ids)))
@@ -848,3 +847,89 @@ def test_retention_skips_revision_while_authorized_download_reads(
     with SessionLocal() as db:
         assert purge_expired_superseded_content(db, storage=storage, now=now) == 1
     assert client.get(path, headers=scenario.auth("admin")).status_code == 404
+
+
+def test_private_attachment_previews_validate_scope_integrity_and_media(client, scenario, storage):
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", (32, 16), "forestgreen").save(buffer, format="PNG")
+    image = client.post(scenario.revision_url() + "/attachments",
+                        headers={**scenario.auth(), "Idempotency-Key": str(uuid4())},
+                        files={"file": ("field.png", buffer.getvalue(), "image/png")})
+    assert image.status_code == 201, image.text
+    pdf = upload(client, scenario)
+    assert pdf.status_code == 201, pdf.text
+    image_path = scenario.attachment_url(image.json()["id"])
+    pdf_path = scenario.attachment_url(pdf.json()["id"])
+    for path in (image_path, pdf_path):
+        assert client.get(path + "/preview", headers=scenario.auth("other")).status_code == 404
+        assert client.get(path + "/preview", headers=scenario.auth("outsider")).status_code == 404
+        result = client.get(path + "/preview", headers=scenario.auth())
+        assert result.status_code == 200, result.text
+        assert result.content.startswith(b"\x89PNG\r\n\x1a\n")
+        assert result.headers["content-type"] == "image/png"
+        assert result.headers["cache-control"] == "private, no-store"
+        assert result.headers["x-content-type-options"] == "nosniff"
+        assert "content-disposition" not in result.headers
+    assert result.headers["x-document-pages"] == "1"
+    assert client.get(pdf_path + "/preview?page=2", headers=scenario.auth()).status_code == 404
+    assert client.get(pdf_path, headers=scenario.auth()).headers["content-disposition"].startswith("attachment")
+    publish(client, scenario)
+    assert client.get(image_path + "/preview", headers=scenario.auth("other")).status_code == 200
+    with SessionLocal.begin() as db:
+        item = db.get(ActivityAttachment, UUID(image.json()["id"]))
+        item.scan_passed_at = None
+    assert client.get(image_path + "/preview", headers=scenario.auth()).status_code == 404
+    item = next(item for item in attachments(scenario) if item.file_type == "application/pdf")
+    storage.delete(item.storage_key)
+    assert client.get(pdf_path + "/preview", headers=scenario.auth()).status_code == 404
+    storage.put(item.storage_key, b"invalid content", "application/pdf")
+    assert client.get(pdf_path + "/preview", headers=scenario.auth()).status_code == 503
+
+
+@pytest.mark.parametrize("decision", ["APPROVED", "REJECTED", "CHANGES_REQUESTED"])
+def test_feed_ranks_replacements_by_activity_and_role_before_pagination(client, scenario, decision):
+    publish(client, scenario)
+    path = f"/workspace/clubs/{scenario.club_id}/details"
+    original = str(scenario.revision_id)
+    assert client.get(path, headers=scenario.auth()).json()["activities"]["items"][0]["revision_id"] == original
+
+    replacement = client.post(scenario.revision_url() + "/replace", headers={
+        **scenario.auth(), "Idempotency-Key": str(uuid4()),
+    }, json={"title": "Updated robotics workshop", "description": "New agenda", "activity_date": str(date.today())})
+    assert replacement.status_code == 201, replacement.text
+    revision = replacement.json()["revision_id"]
+    url = scenario.revision_url(revision)
+    assert client.post(url + "/submit", headers=scenario.auth()).status_code == 200
+    with SessionLocal.begin() as db:
+        activity = Activity(club_id=scenario.club_id, created_by=scenario.accounts["student"])
+        db.add(activity)
+        db.flush()
+        db.add(ActivityRevision(activity_id=activity.id, revision_number=1, status=ActivityRevisionStatus.APPROVED,
+                                is_published=True, title="Updated robotics workshop", description="New agenda",
+                                activity_date=date.today()))
+    for actor in ("student", "teacher", "other"):
+        first = client.get(path, headers=scenario.auth(actor), params={"limit": 1}).json()["activities"]
+        second = client.get(path, headers=scenario.auth(actor), params={
+            "limit": 1, "after": first["next_cursor"],
+        }).json()["activities"]
+        combined = first["items"] + second["items"]
+        assert len({row["activity_id"] for row in combined}) == 2
+        assert second["next_cursor"] is None
+        selected = next(row for row in combined if row["activity_id"] == str(scenario.activity_id))
+        assert selected["revision_id"] == (original if actor == "other" else revision)
+        assert bool(selected["current_publication_id"]) == (actor != "other")
+    recent = client.get("/workspace/club-activity", headers=scenario.auth()).json()
+    assert recent["own_count"] == 2 and len(recent["own"]) == 2
+    reviewed = client.post(url + "/review", headers={
+        **scenario.auth("teacher"), "Idempotency-Key": str(uuid4()),
+    }, json={"decision": decision, "comments": "Teacher feedback"})
+    assert reviewed.status_code == 201, reviewed.text
+    for actor in ("student", "other"):
+        rows = client.get(path, headers=scenario.auth(actor)).json()["activities"]["items"]
+        selected = next(row for row in rows if row["activity_id"] == str(scenario.activity_id))
+        expected = revision if decision == "APPROVED" or (actor == "student" and decision == "CHANGES_REQUESTED") else original
+        assert selected["revision_id"] == expected
+        if actor == "student" and decision == "CHANGES_REQUESTED":
+            assert selected["edit_revision_id"] == revision

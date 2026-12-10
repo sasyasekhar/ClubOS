@@ -28,13 +28,14 @@ from app.schemas.activity import (
 from app.schemas.dashboard import DashboardRevisionDetail, RevisionDetailQuery
 from app.security.permissions import require_roles
 from app.security.requests import MAX_ATTACHMENT_REQUEST_SIZE
-from app.services.activity_attachments import AttachmentDownload, download_attachment, upload_attachment
+from app.services.activity_attachments import AttachmentDownload, download_attachment, load_activity_attachment, upload_attachment
 from app.services.activity_corrections import create_corrected_draft
 from app.services.activity_drafts import (
     ActivityError,
     create_activity_draft,
 )
 from app.services.activity_replacements import create_replacement_draft
+from app.services.activity_publications import publication_detail
 from app.services.activity_recovery import preview_previous_version, restore_previous_version
 from app.services.activity_review import review_activity
 from app.services.activity_workflow import (
@@ -42,6 +43,8 @@ from app.services.activity_workflow import (
     submit_activity_draft,
 )
 from app.services.attachment_scanning import AttachmentScanner, get_attachment_scanner
+from app.services.attachment_policy import AttachmentValidationError, validate_attachment
+from app.services.attachment_preview import pdf_page
 from app.services.dashboard import get_dashboard_revision
 from app.services.storage import AttachmentStorage, get_attachment_storage
 
@@ -99,6 +102,18 @@ def view_activity_revision(
     response.headers["Cache-Control"] = PRIVATE_DOWNLOAD_HEADERS["Cache-Control"]
     try:
         return get_dashboard_revision(db, viewer, club_id, activity_id, revision_id, query)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_DOWNLOAD_HEADERS) from exc
+
+
+@router.get(REVISION_PATH + "/publication")
+def view_activity_publication(
+    club_id: UUID, activity_id: UUID, revision_id: UUID, response: Response,
+    viewer: Account = Depends(require_account), db: Session = Depends(get_db),
+):
+    response.headers.update(PRIVATE_DOWNLOAD_HEADERS)
+    try:
+        return publication_detail(db, viewer, club_id, activity_id, revision_id)
     except ActivityError as exc:
         raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_DOWNLOAD_HEADERS) from exc
 
@@ -390,6 +405,38 @@ def attachment_download_response(attachment: AttachmentDownload) -> Response:
             "Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}",
         },
     )
+
+
+@router.get(ATTACHMENTS_PATH + "/{attachment_id}/preview", response_class=Response)
+def preview_activity_attachment(
+    club_id: UUID, activity_id: UUID, revision_id: UUID, attachment_id: UUID,
+    page: int = Query(default=1, ge=1, le=100000), thumbnail: bool = False,
+    viewer: Account = Depends(require_account), db: Session = Depends(get_db),
+    storage: AttachmentStorage = Depends(get_attachment_storage),
+) -> Response:
+    try:
+        try:
+            attachment = load_activity_attachment(db, storage, viewer, club_id, activity_id, revision_id, attachment_id,
+                                                  for_preview=True)
+        finally:
+            db.rollback()
+        validated = validate_attachment(attachment.file_name, attachment.file_type, attachment.content)
+        content, media_type, extra = attachment.content, validated.file_type, {}
+        if media_type == "application/pdf":
+            content, pages = pdf_page(content, page, thumbnail)
+            media_type = "image/png"
+            extra["X-Document-Pages"] = str(pages)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_DOWNLOAD_HEADERS) from exc
+    except AttachmentValidationError as exc:
+        raise HTTPException(415, "This attachment is not a supported preview type.",
+                            headers=PRIVATE_DOWNLOAD_HEADERS) from exc
+    return Response(content, media_type=media_type, headers={
+        **PRIVATE_DOWNLOAD_HEADERS,
+        **extra,
+        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+    })
+
 
 
 @router.post("/{club_id}/activity-drafts", response_model=ActivityDraftResponse, status_code=201)

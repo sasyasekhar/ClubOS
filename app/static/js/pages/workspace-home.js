@@ -77,7 +77,10 @@ export async function memberHome(ctx) {
     }
   }
   const recent = section("Around your school");
-  if (dashboard) paged(recent, {items:dashboard.published_activities.slice(0,3)}, publication);
+  if (dashboard) {
+    const awaiting=new Set(dashboard.pending_reviews?.items.map(row=>row.activity_id));
+    paged(recent,{items:dashboard.published_activities.filter(row=>!awaiting.has(row.activity_id)).slice(0,3)},publication);
+  }
   else showFailure(recent, results[2], "Recent publications could not be loaded.");
   recent.append(link("Explore published activities",pageURL("published")));
   if (results.some(result => result.status === "rejected"))

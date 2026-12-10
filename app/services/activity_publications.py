@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.academic_year import AcademicYear
 from app.models.account import Account
 from app.models.activity import Activity
+from app.models.activity_attachment import ActivityAttachment
 from app.models.activity_revision import ActivityRevision
 from app.models.club import Club
 from app.models.enums import AcademicYearStatus, AccountType, ActivityRevisionStatus, ClubStatus
@@ -77,10 +78,26 @@ def _publications(school_id: UUID, *, include_private=None) -> Select:
     )
 
 
-def list_published_activities(db: Session, viewer: Account, limit: int = 20):
+def list_published_activities(db: Session, viewer: Account, limit: int = 20, *, activity_scope=None):
     school_id = publication_school(db, viewer)
     query = _publications(school_id).where(AcademicYear.status == AcademicYearStatus.ACTIVE)
+    if activity_scope is not None:
+        query = query.where(activity_scope)
     return [dict(row) for row in db.execute(query.limit(limit)).mappings()]
+
+
+def publication_detail(db, viewer, club_id, activity_id, revision_id):
+    query = _publications(publication_school(db, viewer)).where(
+        Club.id == club_id, Activity.id == activity_id, ActivityRevision.id == revision_id,
+    )
+    row = db.execute(query.with_for_update(read=True, of=ActivityRevision)).mappings().one_or_none()
+    if row is None:
+        raise ActivityError(404, "Publication not found.")
+    attachments = db.execute(select(
+        ActivityAttachment.id, ActivityAttachment.file_name, ActivityAttachment.file_type,
+    ).where(ActivityAttachment.revision_id == revision_id, ActivityAttachment.scan_passed_at.is_not(None))
+      .order_by(ActivityAttachment.id)).mappings()
+    return {**row, "attachments": {"items": [dict(file) for file in attachments]}}
 
 
 def _cursor_key(after: str) -> tuple[date, UUID]:

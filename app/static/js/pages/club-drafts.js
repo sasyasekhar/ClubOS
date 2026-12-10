@@ -15,7 +15,7 @@ function renderDraft(content, signal, closer, row, refresh) {
   refresh?.();
   if (row.attachments?.items.length) {
     const attachments={attachments:row.attachments};
-    activityDetails(content,attachments,revisionURL(row));
+    activityDetails(content,attachments,revisionURL(row),signal);
   }
   const upload=formFor(content,"Upload attachment");
   field(upload,"file","Attachment (PDF, PNG or JPEG)","file").accept=".pdf,.png,.jpg,.jpeg";

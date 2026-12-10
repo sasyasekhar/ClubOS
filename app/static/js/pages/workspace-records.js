@@ -1,3 +1,4 @@
+import { activityAttachments } from "../components/activity-attachments.js";
 import { closeDialog } from "../core/layout.js";
 import { chooseClubAppearance } from "../components/club-appearance.js";
 import { editClubDialog } from "../components/club-edit.js";
@@ -22,11 +23,12 @@ export function withCursor(url, name = "after", apiName = "after") {
   return cursor ? url + (url.includes("?") ? "&" : "?") + new URLSearchParams({[apiName]:cursor}) : url;
 }
 const revisionLink = (club, data) => pageURL("revision",{club,activity:data.activity_id,revision:data.revision_id});
-export function publication(parent, row) {
+export function publication(parent, row, allowPreview = true) {
   const item=record(parent,row.title,[row.club_name,row.activity_date,row.category,row.description].filter(Boolean).join(" · "));
   const heading=item.querySelector("h3");
   heading.classList.add("club-identity-heading");
   heading.prepend(clubSymbol(row));
+  if (allowPreview) item.append(button("View details",event=>publicationDialog(event.currentTarget,row),"button button--quiet"));
 }
 export function revisionRow(parent,row) {
   const card=element("article",null,"compact-row");
@@ -125,7 +127,8 @@ export async function revisionPage(ctx) {
   const data = await request(withCursor(withCursor(url,"attachments_after","attachments_after"),"reviews_after","reviews_after"));
   const detail = section(data.title || "Revision");
   record(detail,`Revision ${data.revision_number} · ${readable(data.status)}`,[data.description,data.activity_date,data.category].filter(Boolean).join("\n"));
-  paged(section("Attachments"),data.attachments,(parent,file) => {
+  if (!ctx.state) activityAttachments(detail,data.attachments.items,url);
+  else if (data.attachments.items.length) paged(section("Attachments"),data.attachments,(parent,file) => {
     const feedback = element("p"); feedback.setAttribute("role","status");
     parent.append(button(file.file_name,async () => {
       try {
@@ -367,12 +370,14 @@ function activityPreview(parent, row, options = {}) {
   heading.append(title);
   const pending = row.status === "PENDING";
   if (pending) {
-    const pill = element("span","Awaiting approval · Unpublished","status-pill");
+    const pill = element("span",row.current_publication_id ? "Update awaiting approval" : "Awaiting approval · Unpublished","status-pill");
     pill.dataset.status = "PENDING";
     applyStatusStyle(pill,"CHANGES_REQUESTED");
     heading.append(pill);
   } else if (["DRAFT","CHANGES_REQUESTED"].includes(row.status)) {
-    heading.append(badge(row.status));
+    const status=badge(row.status);
+    if (row.current_publication_id && row.status==="CHANGES_REQUESTED") status.textContent="Needs changes";
+    heading.append(status);
   }
   const time = element("time",dateLabel(row.activity_date),"record-meta");
   if (row.activity_date) time.dateTime = row.activity_date;
@@ -392,7 +397,7 @@ function activityPreview(parent, row, options = {}) {
     },signal);
   } : undefined;
   const view = button(options.showClub ? "View more" : "View details",
-    event => publicationDialog(event.currentTarget,row,options.representative,recovery),"button button--quiet");
+    event => publicationDialog(event.currentTarget,row,Boolean(row.viewer_represents_club),recovery),"button button--quiet");
   view.append(icon("right"));
   actions.append(view);
   if (pending && options.canReview) {
@@ -409,6 +414,7 @@ function activityPreview(parent, row, options = {}) {
   }
   card.append(heading);
   if (row.description) card.append(element("p",row.description,"activity-excerpt"));
+  if (row.current_publication_id) card.append(element("p","The previously approved version remains published.","record-meta"));
   if (row.status !== "DRAFT") card.append(actions);
   parent.append(card);
 }

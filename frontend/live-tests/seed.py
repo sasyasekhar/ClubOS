@@ -1,16 +1,21 @@
 """Create isolated fixtures exclusively in a disposable local browser-test database."""
+from hashlib import sha256
+from io import BytesIO
 import json
 import os
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
+from PIL import Image, ImageDraw
 from sqlalchemy import select
 
 from app.config.database import SessionLocal
 from app.config.settings import settings
-from app.models import AcademicYear, AcademicYearClosureRequest, Activity, ActivityRevision, ActivityReview, Account, Club, ClubMembership, School, SchoolAdmin
+from app.models import AcademicYear, AcademicYearClosureRequest, Activity, ActivityAttachment, ActivityRevision, ActivityReview, Account, Club, ClubMembership, School, SchoolAdmin
 from app.models.enums import AcademicYearStatus, AccountType, ActivityRevisionStatus, ActivityReviewDecision, ClubRole, ClubStatus, MembershipStatus, ReviewMode
 from app.security.password import hash_password
+from app.services.activity_attachments import attachment_object_key
+from app.services.storage import get_attachment_storage
 
 
 def seed():
@@ -31,6 +36,7 @@ def seed():
             fixtures[browser]["adaptive_short"] = seed_redesign(db,extra_clubs=2)
             fixtures[browser]["adaptive_many"] = seed_redesign(db,extra_clubs=22)
             fixtures[browser]["club_refinements"] = seed_club_refinements(db)
+            fixtures[browser]["activity_preview"] = seed_activity_preview(db)
     return fixtures
 
 
@@ -152,6 +158,43 @@ def seed_club_refinements(db):
                             title="Earlier bird count", description="Notes from the first survey.",
                             activity_date=current.activity_date, superseded_at=datetime.now(timezone.utc) - timedelta(days=5),
                             status=ActivityRevisionStatus.APPROVED))
+    return data
+
+
+def seed_activity_preview(db):
+    data = seed_redesign(db)
+    current = db.scalar(select(ActivityRevision).join(Activity).where(
+        Activity.club_id == data["club"], ActivityRevision.title == "Campus bird count",
+    ))
+    revision = ActivityRevision(activity_id=current.activity_id, revision_number=2,
+                                title="Campus bird count update",
+                                description="Added the north garden observations and revised the survey date.",
+                                activity_date=current.activity_date + timedelta(days=2),
+                                submitted_at=datetime.now(timezone.utc), status=ActivityRevisionStatus.PENDING)
+    db.add(revision)
+    db.flush()
+    storage = get_attachment_storage()
+    picture = Image.new("RGB", (720, 420), "#e2eddf")
+    drawing = ImageDraw.Draw(picture)
+    drawing.rectangle((40, 40, 680, 380), outline="#326340", width=4)
+    drawing.text((80, 90), "Cedar Grove School – Field observations", fill="#326340")
+    drawing.line([(80, 305), (210, 258), (340, 290), (470, 210), (610, 155)], fill="#326340", width=6)
+    for name, image_format, media_type in [
+        ("field-observations.png", "PNG", "image/png"),
+        ("survey-notes.pdf", "PDF", "application/pdf"),
+    ]:
+        buffer = BytesIO()
+        if image_format == "PDF":
+            picture.save(buffer, format="PDF", save_all=True, append_images=[picture])
+        else:
+            picture.save(buffer, format=image_format)
+        content = buffer.getvalue()
+        attachment_id = uuid4()
+        key = attachment_object_key(revision.id, attachment_id)
+        storage.put(key, content, media_type)
+        db.add(ActivityAttachment(id=attachment_id, revision_id=revision.id, storage_key=key, file_name=name,
+                                  file_type=media_type, idempotency_key=uuid4(), size_bytes=len(content),
+                                  content_sha256=sha256(content).hexdigest(), scan_passed_at=datetime.now(timezone.utc)))
     return data
 
 

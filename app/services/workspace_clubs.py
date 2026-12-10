@@ -2,13 +2,14 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, case, func, or_, select, tuple_
+from sqlalchemy import and_, case, false, func, literal, or_, select, tuple_
 from sqlalchemy.orm import aliased
 
 from app.models import Account, AcademicYear, Activity, ActivityRevision, Club, ClubMembership
 from app.models.enums import AccountType, ClubRole, ClubStatus, MembershipStatus
 from app.services.academic_year_write_guard import expired_completion_window
 from app.services.activity_drafts import ActivityError
+from app.services.activity_feed_selection import current_publication_id, visible_revision_id
 from app.services.activity_publications import _publications, current_publication_page, publication_school
 from app.services.dashboard import get_dashboard_club
 from app.services.history_retention import RETENTION_PERIOD
@@ -65,25 +66,28 @@ def club_drafts(db, viewer, club_id, after, limit):
 
 
 def recent_activities(db, viewer):
-    own = _active_membership(viewer)
+    role = ClubRole.STUDENT_REP if viewer.account_type == AccountType.STUDENT else ClubRole.TEACHER_REP
+    own = _active_membership(viewer, role)
     school = publication_school(db, viewer)
-    recent = _activity_feed(school, own).where(own)
+    recent = _activity_feed(school, own, viewer.account_type == AccountType.STUDENT, working_scope=own).where(own)
     rows = db.execute(recent.order_by(*(column.desc() for column in FEED_ORDER)).limit(3)).mappings()
     return {"own": [dict(row) for row in rows],
             "own_count": db.scalar(select(func.count()).select_from(recent.subquery())),
             "other": current_publication_page(db, viewer, 3, None, club_scope=~own).items}
 
 
-FEED_ORDER = (Activity.created_at, Activity.id, ActivityRevision.revision_number)
+FEED_ORDER = (Activity.created_at, Activity.id)
 
 
-def _activity_feed(school, can_see_pending, can_edit=False):
+def _activity_feed(school, can_see_pending, can_edit=False, *, working_scope=None):
+    if isinstance(can_see_pending, bool):
+        can_see_pending = literal(can_see_pending)
     pending = and_(can_see_pending, ActivityRevision.status == "PENDING")
+    working_scope = working_scope if working_scope is not None else can_see_pending
     private = pending
     if can_edit:
         other = aliased(ActivityRevision)
         siblings = select(other.id).where(other.activity_id == Activity.id).correlate(Activity)
-        latest = siblings.order_by(other.revision_number.desc()).limit(1).scalar_subquery()
         latest_status = select(other.status).where(other.activity_id == Activity.id).correlate(Activity).order_by(
             other.revision_number.desc(),
         ).limit(1).scalar_subquery()
@@ -92,7 +96,7 @@ def _activity_feed(school, can_see_pending, can_edit=False):
             other.revision_number.desc(),
         ).limit(1).scalar_subquery()
         pending_review = siblings.where(other.status == "PENDING").exists()
-        working = ActivityRevision.status.in_(("DRAFT", "CHANGES_REQUESTED")) & (ActivityRevision.id == latest)
+        working = working_scope & ActivityRevision.status.in_(("DRAFT", "CHANGES_REQUESTED"))
         private = or_(pending, working)
         edit = case(
             (working, ActivityRevision.id),
@@ -110,7 +114,12 @@ def _activity_feed(school, can_see_pending, can_edit=False):
         ).exists()).label("can_recover")
     query = _publications(school, include_private=private).where(
         AcademicYear.status == "ACTIVE",
-    ).add_columns(ActivityRevision.status, Activity.created_at).order_by(None)
+        ActivityRevision.id == visible_revision_id(can_see_pending, working_scope if can_edit else false()),
+    ).add_columns(
+        ActivityRevision.status, Activity.created_at,
+        case((can_see_pending & ~ActivityRevision.is_published, current_publication_id())).label("current_publication_id"),
+        can_see_pending.label("viewer_represents_club"),
+    ).order_by(None)
     return query.add_columns(edit, replace, recover) if can_edit else query
 
 
@@ -145,7 +154,7 @@ def club_details(db, viewer, club_id, after, limit):
             moment = datetime.fromisoformat(stamp)
             if moment.tzinfo is None or int(revision) < 1:
                 raise ValueError
-            feed = feed.where(tuple_(*FEED_ORDER) < (moment, UUID(activity), int(revision)))
+            feed = feed.where(tuple_(*FEED_ORDER) < (moment, UUID(activity)))
         except ValueError as exc:
             raise ActivityError(422, "Invalid activity cursor.") from exc
     rows = db.execute(feed.order_by(*(column.desc() for column in FEED_ORDER)).limit(limit + 1)).mappings().all()

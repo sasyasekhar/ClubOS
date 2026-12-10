@@ -121,7 +121,8 @@ def applications(scenario):
 def test_student_dashboard_is_paginated_and_limited_to_student_access(client, scenario, applications):
     own_application, other_application, related_club = applications
     with SessionLocal.begin() as db:
-        draft, pending = add_private_activity(db, scenario, ActivityRevisionStatus.DRAFT, ActivityRevisionStatus.PENDING)
+        draft, = add_private_activity(db, scenario, ActivityRevisionStatus.DRAFT)
+        pending, = add_private_activity(db, scenario, ActivityRevisionStatus.PENDING)
         published = add_publication(db, scenario.years["active"], scenario.accounts["replacement"], "School event")
         unrelated = add_publication(
             db, scenario.years["active"], scenario.accounts["replacement"], "Private same-school draft",
@@ -138,7 +139,7 @@ def test_student_dashboard_is_paginated_and_limited_to_student_access(client, sc
     assert response.json() == client.get("/dashboard", headers=scenario.auth("student")).json()
     result = response.json()
     assert result["role"] == "STUDENT"
-    assert {row["club_id"] for row in result["memberships"]["items"]} == {str(draft.club_id)}
+    assert {row["club_id"] for row in result["memberships"]["items"]} == {str(draft.club_id), str(pending.club_id)}
     assert {row["id"] for row in result["representative_applications"]["items"]} == {str(own_application)}
     assert str(other_application) not in response.text
     assert {row["revision_id"] for row in result["activity_revisions"]["items"]} == {

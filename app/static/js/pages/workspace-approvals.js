@@ -68,7 +68,7 @@ function approvalDetail(trigger, tab, status, row) {
       const detail = await request(revisionURL(row));
       if (signal.aborted) return;
       loading.remove();
-      activityDetails(content, detail, revisionURL(row));
+      activityDetails(content, detail, revisionURL(row), signal);
     } else {
       if (row.description) content.append(element("p", row.description, "activity-description"));
       if (row.category) content.append(element("p", row.category, "record-meta"));

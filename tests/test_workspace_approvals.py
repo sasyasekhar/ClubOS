@@ -112,7 +112,7 @@ def test_club_feed_merges_pending_and_publications_with_role_and_school_scope(cl
         result = client.get(path, headers=scenario.auth(actor))
         assert result.status_code == 200, result.text
         data = result.json()
-        expected = (pending, published) if actor in ("student", "teacher") else (published,)
+        expected = (pending,) if actor in ("student", "teacher") else (published,)
         assert [r["revision_id"] for r in data["activities"]["items"]] == list(map(str, expected))
         assert data["can_add"] == (actor == "student")
         assert data["can_review"] == (actor == "teacher")
@@ -120,8 +120,8 @@ def test_club_feed_merges_pending_and_publications_with_role_and_school_scope(cl
     assert client.get(path, headers=scenario.auth("other_teacher")).status_code == 404
     assert client.get("/workspace/approvals/activities", headers=scenario.auth("teacher")).status_code == 403
     recent = client.get("/workspace/club-activity", headers=scenario.auth("student")).json()
-    assert recent["own_count"] == 2
-    assert [item["revision_id"] for item in recent["own"]] == list(map(str, (pending, published)))
+    assert recent["own_count"] == 1
+    assert [item["revision_id"] for item in recent["own"]] == [str(pending)]
     assert [item["revision_id"] for item in recent["other"]] == [str(other_publication)]
 
 
@@ -179,7 +179,7 @@ def test_club_edit_targets_follow_revision_state_and_are_private(client, scenari
     assert result.status_code == 201, result.text
     draft = result.json()["revision_id"]
     rows = {entry["status"]:entry for entry in items("student")}
-    assert rows["DRAFT"]["edit_revision_id"] == draft
+    assert set(rows) == {"APPROVED"}
     assert rows["APPROVED"]["edit_revision_id"] == draft
     for role in ("teacher", "replacement"):
         published_row, = items(role)
@@ -188,9 +188,9 @@ def test_club_edit_targets_follow_revision_state_and_are_private(client, scenari
 
     assert client.post(draft_path(club,activity,draft) + "/submit", headers=student).status_code == 200
     rows = {entry["status"]:entry for entry in items("student")}
-    for status in ("APPROVED", "PENDING"):
-        assert rows[status]["edit_revision_id"] is None
-        assert not rows[status]["can_replace"]
+    assert set(rows) == {"PENDING"}
+    assert rows["PENDING"]["edit_revision_id"] is None
+    assert not rows["PENDING"]["can_replace"]
 
 
 def test_school_directory_orders_current_publications_and_searches_past_first_page(client, scenario):

@@ -227,6 +227,8 @@ def load_activity_attachment(
     activity_id: UUID,
     revision_id: UUID,
     attachment_id: UUID,
+    *,
+    for_preview: bool = False,
 ) -> AttachmentDownload:
     """Read a bounded snapshot while leaving the caller's transaction open."""
     try:
@@ -251,6 +253,8 @@ def load_activity_attachment(
             .with_for_update(read=True, of=ActivityRevision)
         )
         if revision is None:
+            raise ActivityError(404, "Attachment not found.")
+        if for_preview and viewer.account_type == AccountType.TEACHER and revision.status == ActivityRevisionStatus.DRAFT:
             raise ActivityError(404, "Attachment not found.")
 
         if not revision.is_published and viewer.account_type != AccountType.SCHOOL_ADMIN:

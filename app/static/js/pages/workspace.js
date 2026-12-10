@@ -146,7 +146,7 @@ async function memberOverview(ctx) {
     else action(formFor(parent,"Request closure"),"Request closure",()=>({url,replay:true,
       confirm:"Start the completion window for "+ctx.year.name+"?"}));
   }
-  if(page==="overview") paged(section("Recent publications"),data.published_activities,publication);
+  if(page==="overview") paged(section("Recent publications"),data.published_activities,(p,row)=>publication(p,row,!ctx.state));
 }
 async function yearsPage() {
   if(query.has("year")) return manageYear();
@@ -167,10 +167,10 @@ async function yearsPage() {
   field(form,"name","Year name","text",{max:50});field(form,"start_date","Start date","date");field(form,"end_date","End date","date");
   action(form,"Create academic year",data=>({url:"/academic-years",body:data,confirm:"Create "+data.name+" from "+data.start_date+" through "+data.end_date+"?",replay:true}));
 }
-async function publications(title,url) {
+async function publications(title,url,allowPreview=true) {
   const data=await request(withCursor(url));
   const panel=section(title);
-  paged(panel,data,publication);
+  paged(panel,data,(parent,row)=>publication(parent,row,allowPreview));
   if(data.items.length && !data.next_cursor) panel.append(element("p","End of publications."));
 }
 
@@ -223,7 +223,7 @@ async function render(ctx) {
     case "applications": return applicationsPage(ctx);
     case "teacher-assistance": return teacherAssistancePage();
     case "invitations": return invitationsPage();
-    case "published": return publications("Current publications",ctx.state?ctx.prefix+"/published-activities/page":"/activities/published/page");
+    case "published": return publications("Current publications",ctx.state?ctx.prefix+"/published-activities/page":"/activities/published/page",!ctx.state);
     case "years": return yearsPage();
     case "history":
       if(query.has("year")) return publications("Historical publications","/academic-years/"+identifier("year")+"/published-activities");

@@ -1,48 +1,55 @@
-import { authFetch } from "../session.js";
-import { button, element, link, message, request } from "../core/workspace-ui.js";
-import { dateLabel } from "../components/workspace-cards.js";
+import { button, element, request } from "../core/workspace-ui.js";
+import { applyStatusStyle, clubSymbol, dateLabel } from "../components/workspace-cards.js";
+import { activityAttachments } from "../components/activity-attachments.js";
 import { dialogLoading, workspaceDialog } from "../components/workspace-dialog.js";
 
 export const revisionURL = row => "/clubs/" + row.club_id + "/activities/" + row.activity_id + "/revisions/" + row.revision_id;
 
-export function activityDetails(parent, data, url) {
-  const meta = [data.club_name, dateLabel(data.activity_date), data.category].filter(Boolean).join(" · ");
-  if (meta) parent.append(element("p", meta, "record-meta"));
-  if (data.description) parent.append(element("p", data.description, "activity-description"));
-  if (!data.attachments?.items.length) return;
-  const files = element("div", null, "flow");
-  const status = element("p", null, "feedback");
-  status.setAttribute("role", "status");
-  files.append(element("h3", "Attachments"));
-  for (const file of data.attachments.items) {
-    files.append(button(file.file_name, async () => {
-      try {
-        const response = await authFetch(url + "/attachments/" + file.id);
-        if (!response.ok) throw Object.assign(new Error(), {status:response.status});
-        const object = URL.createObjectURL(await response.blob());
-        const download = link(file.file_name, object);
-        download.download = file.file_name;
-        download.click();
-        setTimeout(() => URL.revokeObjectURL(object), 30000);
-      } catch (error) { status.textContent = message(error); }
-    }, "button button--secondary"));
+export function activityDetails(parent, data, url, signal) {
+  if (data.club_name) {
+    const identity=element("p",null,"activity-details-identity record-meta");
+    identity.append(clubSymbol(data),element("span",data.club_name));
+    parent.append(identity);
   }
-  files.append(status);
-  parent.append(files);
+  const meta=[dateLabel(data.activity_date),data.category].filter(Boolean).join(" · ");
+  if (meta) parent.append(element("p",meta,"record-meta"));
+  if (data.description) parent.append(element("p",data.description,"activity-description"));
+  activityAttachments(parent,data.attachments?.items,url,signal);
 }
 
 export function publicationDialog(trigger, row, representative = false, actions) {
   workspaceDialog(trigger, row.title, async (content, signal, closer) => {
-    const url = revisionURL(row);
-    if (!representative) {
-      activityDetails(content, row);
-      return;
-    }
-    const loading = dialogLoading(content);
-    const detail = await request(url);
+    const url=revisionURL(row);
+    const loading=dialogLoading(content);
+    const detail=await request(url+(representative ? "" : "/publication"));
     if (signal.aborted) return;
     loading.remove();
-    activityDetails(content, detail, url);
+    activityDetails(content,detail,url,signal);
+    if (row.current_publication_id) {
+      if (row.status==="PENDING") {
+        const status=element("span","Update awaiting approval","status-pill");
+        applyStatusStyle(status,"CHANGES_REQUESTED");
+        content.append(status);
+      }
+      content.append(element("p","The previously approved version remains published.","record-meta"));
+      const toggle=element("details",null,"disclosure");
+      toggle.append(element("summary","Currently published version"));
+      content.append(toggle);
+      toggle.addEventListener("toggle",async ()=>{
+        if (!toggle.open) return;
+        const status=dialogLoading(toggle);
+        try {
+          const publicationUrl=revisionURL({...row,revision_id:row.current_publication_id});
+          const current=await request(publicationUrl+"/publication");
+          if (signal.aborted) return;
+          status.remove();
+          toggle.append(element("h3",current.title));
+          activityDetails(toggle,current,publicationUrl,signal);
+        } catch {
+          status.textContent="The current publication could not be loaded.";
+        }
+      },{once:true});
+    }
     actions?.(content,signal,closer);
   });
 }

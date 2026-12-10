@@ -2,8 +2,9 @@ from typing import TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, false, or_, select, true
 from sqlalchemy.orm import Session
+from sqlalchemy.orm import aliased
 
 from app.models.academic_year import AcademicYear
 from app.models.account import Account
@@ -31,6 +32,7 @@ from app.schemas.dashboard import (
 )
 from app.schemas.teacher_invitation import PendingTeacherInvitation
 from app.services.activity_drafts import ActivityError
+from app.services.activity_feed_selection import visible_revision_id
 from app.services.activity_publications import list_published_activities
 from app.services.representative_applications import list_student_representative_applications
 from app.services.teacher_invitation import list_teacher_invitations
@@ -116,7 +118,19 @@ def get_dashboard(db: Session, viewer: Account, query: DashboardQuery) -> Dashbo
         )
     )
     memberships = _page(db, membership_query, ClubMembership.id, DashboardMembership, query.limit, query.memberships_after)
-    publications = [PublishedActivity.model_validate(row) for row in list_published_activities(db, viewer, query.limit)]
+    publication_scope = None
+    if viewer.account_type == AccountType.TEACHER:
+        pending = aliased(ActivityRevision)
+        own_pending = select(pending.id).where(
+            pending.activity_id == Activity.id, pending.status == ActivityRevisionStatus.PENDING,
+        ).correlate(Activity).exists()
+        teaches_club = select(ClubMembership.id).where(
+            *_own_membership(viewer, role), ClubMembership.status == MembershipStatus.ACTIVE,
+        ).correlate(Club).exists()
+        publication_scope = ~(own_pending & teaches_club)
+    publications = [PublishedActivity.model_validate(row) for row in list_published_activities(
+        db, viewer, query.limit, activity_scope=publication_scope,
+    )]
     revisions = _club_revisions(viewer, role, *REVISION_FIELDS).where(AcademicYear.status == AcademicYearStatus.ACTIVE)
 
     if viewer.account_type == AccountType.STUDENT:
@@ -127,8 +141,8 @@ def get_dashboard(db: Session, viewer: Account, query: DashboardQuery) -> Dashbo
                 db, viewer, limit=query.limit, after=query.applications_after,
             ),
             activity_revisions=_page(
-                db, revisions.where(ActivityRevision.superseded_at.is_(None)),
-                ActivityRevision.id, DashboardRevision, query.limit, query.activities_after,
+                db, revisions.where(ActivityRevision.id == visible_revision_id(true(), true(), include_unpublished_history=True)),
+                Activity.id, DashboardRevision, query.limit, query.activities_after,
             ),
         )
 
@@ -144,8 +158,9 @@ def get_dashboard(db: Session, viewer: Account, query: DashboardQuery) -> Dashbo
             next_cursor=invitations[query.limit - 1]["membership_id"] if len(invitations) > query.limit else None,
         ),
         pending_reviews=_page(
-            db, revisions.where(ActivityRevision.status == ActivityRevisionStatus.PENDING),
-            ActivityRevision.id, DashboardRevision, query.limit, query.activities_after,
+            db, revisions.where(ActivityRevision.status == ActivityRevisionStatus.PENDING,
+                                ActivityRevision.id == visible_revision_id(true(), false())),
+            Activity.id, DashboardRevision, query.limit, query.activities_after,
         ),
         review_history=_page(db, history, ActivityReview.id, ActivityReviewHistoryEntry, query.limit, query.history_after),
     )
