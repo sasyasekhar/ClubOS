@@ -288,7 +288,7 @@ test("recent activities badge uses the API total and hides unavailable counts", 
   const badge = heading.locator(".activity-count");
 
   await page.goto("/app/clubs");
-  await expect(badge).toHaveText("6 activities");
+  await expect(badge).toHaveText("7 activities");
   await expect(heading.locator("..").getByRole("article")).toHaveCount(3);
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:844});
