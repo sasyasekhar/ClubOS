@@ -137,6 +137,7 @@ test("teacher can sign out and returning to a private route requires a new login
 });
 
 async function confirmAction(page, name, container=page) {
+  await expect(page).not.toHaveURL(/notification=/);
   await container.getByRole("button",{name,exact:true}).click();
   const dialog = page.getByRole("dialog");
   await Promise.all([
@@ -181,7 +182,6 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   await page.locator(".row-link").first().click();
   await expect(page.locator("#workspace-notifications")).toHaveAccessibleName("Notifications");
   await expect(page.getByRole("heading",{name:"Pending review monitoring"})).toBeVisible();
-  await expect(page).not.toHaveURL(/notification=/);
   await confirmAction(page,"Confirm closure");
   await expect(page.getByRole("heading",{name:"closed",exact:true})).toBeVisible();
   const download=page.waitForEvent("download");
@@ -218,9 +218,8 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   await page.getByLabel("Decision").selectOption("SELECTED");
   await confirmAction(page,"Submit review");
   await student.goto("/app/notifications");
-  await student.getByRole("button",{name:"Mark all as read"}).click();
-  await expect(student.getByText("0 unread",{exact:true})).toBeVisible();
-  await student.locator(".row-link").first().click();
+  await student.getByRole("link",{name:/Representative application · selected/i}).click();
+  await expect(student).not.toHaveURL(/notification=/);
   await student.getByRole("link",{name:"View club"}).click();
   const invite=student.getByRole("form",{name:"Choose teacher"});
   await invite.getByLabel("Find a teacher by name").fill("Test teacher");
