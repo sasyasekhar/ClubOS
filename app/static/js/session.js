@@ -1,6 +1,7 @@
 import { apiFetch } from "./core/api.js";
 
 const KEY = "clubos_tab_key";
+let signingOut = false;
 
 export async function signIn(identifier, password) {
   const response = await publicAuthFetch("/auth/login", {
@@ -33,7 +34,7 @@ export async function authFetch(url, options = {}) {
 
   const response = await apiFetch(url, { ...options, headers });
 
-  if (response.status === 401) {
+  if (response.status === 401 && !signingOut && sessionStorage.getItem(KEY) === key) {
     sessionStorage.removeItem(KEY);
     window.dispatchEvent(new Event("clubos-session-expired"));
   }
@@ -42,11 +43,16 @@ export async function authFetch(url, options = {}) {
 }
 
 export async function signOut() {
-  if (sessionStorage.getItem(KEY)) {
-    const response = await authFetch("/auth/logout", { method: "POST" });
-    if (!response.ok && response.status !== 401) throw new Error("Sign out could not be confirmed.");
+  signingOut = true;
+  try {
+    if (sessionStorage.getItem(KEY)) {
+      const response = await authFetch("/auth/logout", { method: "POST" });
+      if (!response.ok && response.status !== 401) throw new Error("Sign out could not be confirmed.");
+    }
+    sessionStorage.removeItem(KEY);
+  } finally {
+    signingOut = false;
   }
-  sessionStorage.removeItem(KEY);
 }
 
 // Renew only while the user is actually interacting.

@@ -262,9 +262,9 @@ test("club appearance picker previews, cancels and saves with keyboard controls"
 
 test("club directory ignores stale search results", async ({page,browserName}) => {
   await login(page,fixture(browserName).redesign);
-  await page.goto("/app/clubs");
-  await page.getByText("Find a club",{exact:true}).click();
+  await page.goto("/app/clubs?q=");
   const search=page.getByRole("searchbox",{name:"Club name"});
+  await expect(search).toBeVisible();
   let release;
   const gate = new Promise(resolve=>{release=resolve;});
   const artSearch=url=>url.pathname==="/workspace/school-clubs" && url.searchParams.get("q")==="Art";
