@@ -1,3 +1,4 @@
+import { closeDialog } from "../core/layout.js";
 import { chooseClubAppearance } from "../components/club-appearance.js";
 import { dialogLoading, workspaceDialog } from "../components/workspace-dialog.js";
 import { correctionModal } from "./workspace-approvals.js";
@@ -5,7 +6,7 @@ import { publicationDialog, revisionURL } from "./workspace-activity-details.js"
 import { activityEditor } from "./activity-editor.js";
 import {applyStatusStyle, badge, clubCard, clubSymbol, disclosure, icon, dateLabel} from "../components/workspace-cards.js";
 import { authFetch } from "../session.js";
-import { action, button, countLabel, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
+import { action, ask, button, countLabel, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
 
 const idPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export function identifier(key) {
@@ -175,7 +176,7 @@ export function teacherPicker(form) {
   void load(version);
   return teacher;
 }
-function clubForm(parent, existing) {
+function clubForm(parent, existing, complete) {
   const form=formFor(parent,"Club request");
   const name = field(form,"name","Club name","text",{min:2,max:150,value:existing?.name});
   let appearance;
@@ -186,6 +187,7 @@ function clubForm(parent, existing) {
       chooseClubAppearance(event.currentTarget,{...appearance,name:name.value}, selection=>{
         appearance=selection;
         choices.firstElementChild.replaceWith(clubSymbol(selection));
+        form.dispatchEvent(new Event("input",{bubbles:true}));
       });
     });
     customize.setAttribute("aria-haspopup","dialog");
@@ -202,8 +204,9 @@ function clubForm(parent, existing) {
     url:existing?"/clubs/"+existing.club_id+"/resubmit":"/clubs",
     body:{name:data.name,description:data.description,category:data.category,teacher_account_id:mode.value==="choose"?data.teacher_account_id:null,request_teacher:mode.value==="request",...(appearance && {appearance})},
     confirm:mode.value==="request"?`Request “${data.name}” and ask the administrator to find a teacher?`:`Submit “${data.name}” with ${teacher.selectedOptions[0].text} as the invited teacher?`,replay:true,
-    next:r=>pageURL("club",{club:r.id}),
+    next:r=>pageURL("club",{club:r.id}),complete,
   }));
+  return form;
 }
 function clubLink(club, label = "View", style = "button button--secondary") {
   const view = link(label,pageURL("club",{club:club.id}),style);
@@ -310,125 +313,290 @@ function activityPreview(parent, row, options = {}) {
   parent.append(card);
 }
 
-async function memberClubs(ctx) {
-  const [own, schools, recent] = await Promise.all([
-    request("/workspace/school-clubs?own_only=true"),
-    request(withCursor("/workspace/school-clubs?q="+encodeURIComponent(query.get("q") || ""),"school_after")),
-    request("/workspace/club-activity"),
-  ]);
-  const root = document.getElementById("page-body");
-  const title = document.querySelector("#main-content > h1");
-  const heading = element("div",null,"page-heading workspace-clubs-heading");
-  const yours = button("View your clubs", event => {
-    if (own.items.length === 1 && !own.next_cursor) location.assign(pageURL("club",{club:own.items[0].id}));
-    else showRepresentedClubs(event.currentTarget,own);
-  },"button button--primary");
-  if (own.items.length !== 1 || own.next_cursor) yours.setAttribute("aria-haspopup","dialog");
-  title.before(heading);
-  heading.append(title,yours);
-  const grid = element("div",null,"clubs-overview");
-  const left = element("div",null,"flow");
-  grid.append(left);
-  root.append(grid);
-  const ownActivity = section("Your recent activities",left);
-  const count = countLabel(recent.own_count, "activity", "activities");
-  if (count !== null) {
-    const heading = ownActivity.querySelector("h2");
-    heading.classList.add("has-activity-count");
-    heading.append(element("span", count, "activity-count"));
-  }
-  const otherActivity = section("Recent activities from other clubs",left);
-  paged(ownActivity,{items:recent.own},(p,row)=>activityPreview(p,row,{showClub:true,representative:true}));
-  paged(otherActivity,{items:recent.other},(p,row)=>activityPreview(p,row,{showClub:true}));
-  const school = section("Your school clubs",grid);
-  school.id = "school-clubs-directory";
-  const filters = disclosure(school,"Find a club",query.has("q"));
+const directoryURL="/workspace/school-clubs";
+
+function directoryQuery(q, limit, after) {
+  const params=new URLSearchParams({q,limit,recent:"true"});
+  if (after) params.set("after",after);
+  return directoryURL+"?"+params;
+}
+
+function schoolDirectory(school, initial, adapt) {
+  const filters=disclosure(school,"Find a club",query.has("q"));
   filters.classList.add("directory-search");
   filters.querySelector("summary").prepend(icon("search"));
-  const search = formFor(filters,"Find a school club");
-  const term = field(search,"q","Club name","search",{optional:true,value:query.get("q") || "",max:100});
-  const results = element("div",null,"record-list");
-  const status = element("p",null,"feedback");
+  const search=formFor(filters,"Find a school club");
+  const term=field(search,"q","Club name","search",{optional:true,value:query.get("q") || "",max:100});
+  const results=element("div",null,"record-list directory-results");
+  results.id="school-club-results";
+  results.setAttribute("role","region");
+  results.setAttribute("aria-label","School club results");
+  const status=element("p",null,"feedback");
   status.setAttribute("role","status");
-  const retry = button("Retry search",()=>searchClubs(0));
-  retry.hidden=true;
-  let cursor, timer, generation = 0;
-  let inFlight;
-  const more = button("Load more clubs",()=>void load(generation,cursor));
-  function render(data, append) {
-    if (!append) results.replaceChildren();
-    data.items.forEach(club=>compactClub(results,club));
+  const actions=element("div",null,"actions");
+  let cursor, timer, inFlight, generation=0, expanded=false, first=initial, retryRequest;
+  const seen=new Set();
+  const more=button("Show more clubs",()=>void load(false,cursor));
+  more.setAttribute("aria-controls",results.id);
+  const collapse=button("Show fewer clubs",()=>{
+    expanded=false;
+    render(first,true);
+    more.focus({preventScroll:true});
+  },"button button--quiet");
+  const retry=button("Retry loading clubs",()=>retryRequest?.());
+  actions.append(more,collapse,retry);
+
+  function render(data, reset) {
+    if (reset) {
+      results.replaceChildren();
+      seen.clear();
+    }
+    for (const club of data.items) {
+      if (seen.has(club.id)) continue;
+      seen.add(club.id);
+      compactClub(results,club);
+    }
     cursor=data.next_cursor;
+    more.textContent=expanded ? "Load more clubs" : "Show more clubs";
+    more.setAttribute("aria-expanded",String(expanded));
+    const hadMoreFocus=document.activeElement===more;
     more.hidden=!cursor;
-    status.textContent=results.childElementCount ? "" : "No clubs found.";
-  }
-  async function load(ticket, after) {
-    const controller = new AbortController();
-    inFlight=controller;
-    more.disabled=true;
-    status.textContent="Loading clubs…";
+    collapse.hidden=!expanded;
     retry.hidden=true;
+    status.textContent=seen.size ? "" : "No school clubs found.";
+    if (!cursor && expanded && hadMoreFocus) collapse.focus({preventScroll:true});
+    adapt();
+  }
+  async function load(reset, after) {
+    const ticket=++generation;
+    const controller=new AbortController();
+    inFlight?.abort();
+    inFlight=controller;
+    more.disabled=collapse.disabled=true;
+    retry.hidden=true;
+    status.textContent="Loading clubs…";
     results.setAttribute("aria-busy","true");
-    const params=new URLSearchParams({q:term.value.trim()});
-    if (after) params.set("after",after);
     try {
-      const data=await request("/workspace/school-clubs?"+params,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
-      if (ticket===generation) render(data,Boolean(after));
+      const data=await request(directoryQuery(term.value.trim(),reset ? 3 : 10,after),
+        {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
+      if (ticket!==generation) return;
+      if (reset) {
+        first=data;
+        expanded=false;
+      } else {
+        expanded=true;
+      }
+      render(data,reset);
     } catch(error) {
       if (ticket===generation) {
         status.textContent=message(error);
+        retryRequest=()=>void load(reset,after);
         retry.hidden=false;
       }
     } finally {
-      if (ticket===generation) { more.disabled=false; results.removeAttribute("aria-busy"); }
+      if (ticket===generation) {
+        more.disabled=collapse.disabled=false;
+        results.removeAttribute("aria-busy");
+        if (expanded && !cursor && document.activeElement===document.body) collapse.focus({preventScroll:true});
+        adapt();
+      }
     }
   }
   function searchClubs(delay) {
-    const ticket=++generation;
+    generation++;
     clearTimeout(timer);
     inFlight?.abort();
     cursor=null;
-    more.hidden=true;
+    expanded=false;
+    more.hidden=collapse.hidden=retry.hidden=true;
     results.replaceChildren();
     status.textContent="Loading clubs…";
-    if (delay) timer=setTimeout(()=>load(ticket),delay);
-    else void load(ticket);
+    if (delay) timer=setTimeout(()=>load(true),delay);
+    else void load(true);
+    adapt();
   }
   term.addEventListener("input",()=>searchClubs(200));
-  search.addEventListener("submit",event=>{event.preventDefault();searchClubs(0);});
-  school.append(results,more,status,retry);
-  render(schools,false);
-  if (query.get("view") === "explore") school.scrollIntoView();
-  if (ctx.role !== "STUDENT") return;
+  search.addEventListener("submit",event=>{event.preventDefault(); searchClubs(0);});
+  school.append(results,actions,status);
+  render(initial,true);
+  return results;
+}
+
+function adaptClubLayout(grid,left,school,results,cards) {
+  const desktop=matchMedia("(min-width: 48rem)");
+  const gap=16;
+  if (!desktop.matches) {
+    grid.classList.remove("clubs-actions-below");
+    results.style.removeProperty("max-height");
+    results.removeAttribute("tabindex");
+    return;
+  }
+
+  const viewportRoom=innerHeight-(grid.getBoundingClientRect().top+scrollY)-gap;
+  const available=Math.max(left.getBoundingClientRect().height,viewportRoom,260);
+  const directoryChrome=school.getBoundingClientRect().height-results.getBoundingClientRect().height;
+  const cardSpace=Array.from(cards.children).reduce((height,card)=>height+card.getBoundingClientRect().height+gap,0);
+  const naturalHeight=directoryChrome+results.scrollHeight;
+  const threshold=grid.classList.contains("clubs-actions-below") ? -6 : 6;
+  const below=cardSpace>0 && naturalHeight+cardSpace>available+threshold;
+  grid.classList.toggle("clubs-actions-below",below);
+
+  const maxList=Math.max(132,Math.floor(available-directoryChrome-(below ? 0 : cardSpace)));
+  const scrollable=results.scrollHeight>maxList;
+  results.style.maxHeight=scrollable ? maxList+"px" : "";
+  if (scrollable) results.tabIndex=0;
+  else results.removeAttribute("tabindex");
+}
+
+function clubsWorkflowDialog(trigger,title,render) {
+  const scrollPosition=window.scrollY;
+  const dialog=workspaceDialog(trigger,title,render);
+  dialog.classList.add("clubs-workflow-dialog");
+  dialog.addEventListener("close",()=>{
+    if (!dialog.open) requestAnimationFrame(()=>window.scrollTo({top:scrollPosition,behavior:"instant"}));
+  },{once:true});
+}
+
+function representativeModal(trigger) {
+  clubsWorkflowDialog(trigger,"Become a club representative", (parent,signal)=>{
+    const list=element("div",null,"club-grid");
+    const status=element("p",null,"feedback");
+    status.setAttribute("role","status");
+    const more=button("Load more positions",()=>void load());
+    parent.append(list,status,more);
+    let cursor;
+    async function load() {
+      more.disabled=true;
+      status.textContent="Loading available positions…";
+      try {
+        const path="/clubs/available-representative-positions"+(cursor ? "?"+new URLSearchParams({after:cursor}) : "");
+        const data=await request(path);
+        if (signal.aborted) return;
+        for (const club of data.items) {
+          const card=clubCard(list,{...club,status:"Vacant"});
+          if (club.description) card.append(element("p",club.description));
+          action(formFor(card,"Apply to represent "+club.name),"Apply to represent club",()=>({
+            url:"/clubs/"+club.club_id+"/representative-applications",replay:true,
+            confirm:"Apply to represent "+club.name+"?",
+            complete:()=>{
+              card.querySelector("form").replaceChildren(element("p","Application submitted."));
+              status.textContent="Application submitted for "+club.name+".";
+            },
+          }));
+        }
+        cursor=data.next_cursor;
+        more.hidden=!cursor;
+        more.textContent="Load more positions";
+        status.textContent=list.childElementCount ? "" : "There are no vacant positions available.";
+      } catch(error) {
+        if (!signal.aborted) {
+          status.textContent=message(error);
+          more.textContent="Retry loading positions";
+        }
+      } finally {more.disabled=false;}
+    }
+    void load();
+  });
+}
+
+function registrationModal(trigger) {
+  clubsWorkflowDialog(trigger,"Register a new club",(parent,signal,closer)=>{
+    let dirty=false, confirming=false;
+    const form=clubForm(parent,undefined,result=>{
+      dirty=false;
+      const notice=element("p","Club request submitted.","feedback");
+      notice.dataset.tone="success";
+      notice.setAttribute("role","status");
+      parent.replaceChildren(notice,link("View club request",pageURL("club",{club:result.id})));
+      closer.focus();
+    });
+    form.addEventListener("input",()=>{dirty=true;});
+    form.addEventListener("change",()=>{dirty=true;});
+    async function dismiss(event) {
+      if (!dirty) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (confirming) return;
+      confirming=true;
+      try {
+        if (await ask("Discard the information entered for this club request?","Discard changes",closer))
+          closeDialog(closer.closest("dialog"));
+      } finally {confirming=false;}
+    }
+    closer.addEventListener("click",dismiss,{signal});
+    closer.closest("dialog").addEventListener("cancel",dismiss,{signal});
+  });
+}
+
+function clubAction(title,description,symbol,kind,open) {
+  const control=button(null,event=>open(event.currentTarget),"club-action club-action--"+kind);
+  control.setAttribute("aria-haspopup","dialog");
+  control.setAttribute("aria-label",title);
+  const copy=element("span",null,"club-action-copy");
+  copy.append(element("strong",title),element("small",description));
+  control.append(icon(symbol),copy,icon("right"));
+  return control;
+}
+
+async function memberClubs(ctx) {
+  const [own, schools, recent] = await Promise.all([
+    request("/workspace/school-clubs?own_only=true"),
+    request(directoryQuery(query.get("q") || "",3)),
+    request("/workspace/club-activity"),
+  ]);
+  const root=document.getElementById("page-body");
+  const title=document.querySelector("#main-content > h1");
+  const heading=element("div",null,"page-heading workspace-clubs-heading");
+  const yours=button("View your clubs",event=>{
+    if (own.items.length===1 && !own.next_cursor) location.assign(pageURL("club",{club:own.items[0].id}));
+    else showRepresentedClubs(event.currentTarget,own);
+  },"button button--primary");
+  if (own.items.length!==1 || own.next_cursor) yours.setAttribute("aria-haspopup","dialog");
+  title.before(heading);
+  heading.append(title,yours);
+
+  const grid=element("div",null,"clubs-overview");
+  const left=element("div",null,"flow clubs-activity-column");
+  grid.append(left);
+  root.append(grid);
+  const ownActivity=section("Your recent activities",left);
+  const count=countLabel(recent.own_count,"activity","activities");
+  if (count!==null) {
+    const heading=ownActivity.querySelector("h2");
+    heading.classList.add("has-activity-count");
+    heading.append(element("span",count,"activity-count"));
+  }
+  const otherActivity=section("Recent activities from other clubs",left);
+  paged(ownActivity,{items:recent.own},(p,row)=>activityPreview(p,row,{showClub:true,representative:true}));
+  paged(otherActivity,{items:recent.other},(p,row)=>activityPreview(p,row,{showClub:true}));
+  const school=section("Your school clubs",grid);
+  school.id="school-clubs-directory";
+  const cards=element("div",null,"club-actions");
+  grid.append(cards);
+  let frame;
+  function schedule() {
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(()=>adaptClubLayout(grid,left,school,results,cards));
+  }
+  const results=schoolDirectory(school,schools,schedule);
+  const observer=new ResizeObserver(schedule);
+  for (const target of [left,school,cards]) observer.observe(target);
+  window.addEventListener("resize",schedule);
+
+  if (query.get("view")==="explore") school.scrollIntoView();
+  if (ctx.role!=="STUDENT") return;
   if (["requests","applications"].includes(query.get("view"))) {
     location.replace(pageURL("approvals",{tab:query.get("view")==="requests" ? "clubs" : "positions"}));
     return;
   }
-  const summary = await request("/workspace/summary");
+  const summary=await request("/workspace/summary");
   if (summary.writable) {
-    const opportunities = disclosure(root,"Become a club representative",query.get("view")==="represent");
-    async function positions() {
-      if (opportunities.dataset.loaded) return;
-      opportunities.dataset.loaded = "";
-      const loading = dialogLoading(opportunities);
-      try {
-        const rows = await request(withCursor("/clubs/available-representative-positions","positions_after"));
-        paged(opportunities,rows,(p,c)=>{
-          const card=clubCard(p,{...c,status:"Vacant"});
-          mutation(card,"Apply to represent club",{url:"/clubs/"+c.club_id+"/representative-applications",replay:true,
-            confirm:"Apply to represent "+c.name+"?"});
-        },"positions_after");
-      } catch (error) {
-        opportunities.append(button("Retry loading positions",event=>{
-          event.currentTarget.remove();
-          delete opportunities.dataset.loaded;
-          void positions();
-        }),element("p",message(error)));
-      } finally { loading.remove(); }
-    }
-    opportunities.addEventListener("toggle",()=>{ if (opportunities.open) void positions(); });
-    if (opportunities.open) void positions();
-    clubForm(disclosure(root,"Register a new club",query.get("view")==="register"));
+    const representative=clubAction("Become a club representative","Apply for an open position.","users","sage",representativeModal);
+    const register=clubAction("Register a new club","Submit a new club for approval.","school","gold",registrationModal);
+    cards.append(representative,register);
+    schedule();
+    if (query.get("view")==="represent") representativeModal(representative);
+    if (query.get("view")==="register") registrationModal(register);
   }
 }
 

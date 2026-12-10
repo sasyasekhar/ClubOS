@@ -128,7 +128,12 @@ export function action(form, label, prepare) {
         body:multipart ? operation.body : JSON.stringify(operation.body),
       });
       pending = undefined;
-      location.replace(operation.next?.(data) || location.href);
+      if (operation.complete) {
+        result.textContent="";
+        operation.complete(data);
+      } else {
+        location.replace(operation.next?.(data) || location.href);
+      }
     } catch (error) {
       const uncertain = !error.status || error.status >= 500;
       result.textContent = message(error);

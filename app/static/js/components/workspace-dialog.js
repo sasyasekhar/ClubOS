@@ -3,6 +3,7 @@ import { byId, element, message } from "../core/workspace-ui.js";
 
 export function workspaceDialog(trigger, title, render) {
   const dialog = byId("workspace-detail");
+  dialog.classList.remove("clubs-workflow-dialog");
   const content = byId("workspace-detail-content");
   const closer = dialog.querySelector("[data-close-dialog]");
   byId("workspace-detail-title").textContent = title;

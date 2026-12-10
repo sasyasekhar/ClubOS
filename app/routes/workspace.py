@@ -207,8 +207,9 @@ def summary(response: Response, viewer: Account = Depends(require_roles(
 
 
 @router.get("/school-clubs")
-def school_clubs(response: Response, after: UUID | None = None, q: str = Query(default="", max_length=100),
-                 own_only: bool = False, viewer: Account = Depends(require_roles(
+def school_clubs(response: Response, after: str | None = Query(default=None, max_length=110),
+                 q: str = Query(default="", max_length=100), own_only: bool = False,
+                 recent: bool = False, limit: int = Query(default=20, ge=1, le=50), viewer: Account = Depends(require_roles(
                      AccountType.STUDENT, AccountType.TEACHER, AccountType.SCHOOL_ADMIN)), db: Session = Depends(get_db)):
     from app.services.workspace_summary import school_clubs as discover
     response.headers.update(PRIVATE_HEADERS)
@@ -217,7 +218,10 @@ def school_clubs(response: Response, after: UUID | None = None, q: str = Query(d
             require_admin_school(db, viewer)
         except AcademicYearError as exc:
             raise HTTPException(exc.status_code, exc.detail) from exc
-    return discover(db, viewer, after=after, q=q, own_only=own_only)
+    try:
+        return discover(db, viewer, after=after, q=q, own_only=own_only, recent=recent, limit=limit)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
 
 
 @router.get("/approvals/{tab}")

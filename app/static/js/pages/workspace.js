@@ -1,10 +1,11 @@
+import { acknowledgeOpenedNotification, unreadCount } from "../components/notification-receipts.js";
 import { displayIdentityImage, profileImageURL } from "../components/identity-image.js";
 import { icon } from "../components/workspace-cards.js";
 import { accountSettings } from "./account-settings.js";
 import { approvalsPage } from "./workspace-approvals.js";
 import { newActivity, saveBeforeLeaving } from "./activity-editor.js";
 import { memberHome } from "./workspace-home.js";
-import { platformOverview, schoolOverview, notificationInbox, unreadCount } from "./workspace-overview.js";
+import { platformOverview, schoolOverview, notificationInbox } from "./workspace-overview.js";
 import { manageYear } from "./year-management.js";
 import { authFetch, signOut } from "../session.js";
 import { mountAccountSearch } from "../components/account-search.js";
@@ -173,11 +174,14 @@ async function publications(title,url) {
   if(data.items.length && !data.next_cursor) panel.append(element("p","End of publications."));
 }
 
+let countVersion=0;
 async function notificationBadge() {
   const bell=byId("workspace-notifications");
   if(!bell) return;
   try {
+    const version=++countVersion;
     const count=await unreadCount();
+    if (version!==countVersion) return;
     bell.querySelector(".unread-count")?.remove();
     bell.setAttribute("aria-label","Notifications");
     bell.title="Notifications";
@@ -239,6 +243,11 @@ async function start() {
     const state=data.impersonation?.active ? data.impersonation : null;
     const ctx={...data,actualRole:data.role,role:state?.represented_role || data.role,state,prefix:state?"/admin/impersonation":""};
     navigation(ctx); identity(ctx); banner(ctx); void notificationBadge(); await render(ctx);
+    if (!ctx.state) {
+      void acknowledgeOpenedNotification().catch(error=>{
+        status.textContent="Could not mark the notification as read. "+message(error);
+      });
+    }
   } catch(error) {
     if(error.status===401) { expired(); return; }
     content.replaceChildren();status.textContent=message(error);

@@ -1,9 +1,13 @@
 """School-scoped counts and public club discovery for directly authenticated members."""
-from sqlalchemy import case, func, select
+from datetime import datetime, timezone
+from uuid import UUID
 
-from app.models import Account, AcademicYear, Activity, ActivityRevision, Club, ClubMembership, RepresentativeApplication, TeacherAssistance
+from sqlalchemy import and_, case, func, select, tuple_
+
+from app.models import Account, AcademicYear, Activity, ActivityReview, ActivityRevision, Club, ClubMembership, RepresentativeApplication, TeacherAssistance
 from app.models.enums import AccountType, AcademicYearStatus, ClubRole, ClubStatus, MembershipStatus
 from app.services.academic_year_write_guard import expired_completion_window
+from app.services.activity_drafts import ActivityError
 
 
 def current_student_membership():
@@ -59,7 +63,7 @@ def summary(db, viewer):
     return {"totals": totals, "writable": writable, "deadline": deadline, "recent_admin_actions": recent}
 
 
-def school_clubs(db, viewer, *, after, q, own_only):
+def school_clubs(db, viewer, *, after, q, own_only, recent=False, limit=20):
     year = select(AcademicYear.id).where(
         AcademicYear.school_id == viewer.school_id, AcademicYear.status == AcademicYearStatus.ACTIVE).scalar_subquery()
     own = select(ClubMembership.id).where(
@@ -76,7 +80,36 @@ def school_clubs(db, viewer, *, after, q, own_only):
         Club.name.icontains(q.strip(), autoescape=True))
     if own_only:
         query = query.where(own)
-    if after:
-        query = query.where(Club.id > after)
-    rows = db.execute(query.order_by(Club.id).limit(21)).mappings().all()
-    return {"items": [dict(row) for row in rows[:20]], "next_cursor": rows[19].id if len(rows) > 20 else None}
+    try:
+        if recent:
+            latest = select(func.max(func.coalesce(
+                ActivityReview.reviewed_at, ActivityRevision.submitted_at, Activity.created_at,
+            ))).select_from(Activity).join(ActivityRevision).outerjoin(ActivityReview, and_(
+                ActivityReview.revision_id == ActivityRevision.id, ActivityReview.decision == "APPROVED",
+            )).where(
+                Activity.club_id == Club.id, ActivityRevision.status == "APPROVED", ActivityRevision.is_published,
+                ActivityRevision.superseded_at.is_(None), ActivityRevision.content_purged_at.is_(None),
+                ActivityRevision.title.is_not(None), ActivityRevision.description.is_not(None),
+                ActivityRevision.activity_date.is_not(None),
+            ).scalar_subquery()
+            published = func.coalesce(latest,datetime(1970,1,1,tzinfo=timezone.utc))
+            if after:
+                stamp, club_id = after.split("/")
+                moment = datetime.fromisoformat(stamp)
+                if moment.tzinfo is None:
+                    raise ValueError
+                query = query.where(tuple_(published,Club.id) < (moment,UUID(club_id)))
+            query = query.add_columns(published.label("published_cursor")).order_by(published.desc(),Club.id.desc())
+        else:
+            if after:
+                query = query.where(Club.id > UUID(str(after)))
+            query = query.order_by(Club.id)
+    except ValueError as exc:
+        raise ActivityError(422,"Invalid club directory cursor.") from exc
+    rows = db.execute(query.limit(limit + 1)).mappings().all()
+    cursor = None
+    if len(rows) > limit:
+        last = rows[limit - 1]
+        cursor = f"{last.published_cursor.isoformat()}/{last.id}" if recent else last.id
+    items = [{key:value for key,value in row.items() if key != "published_cursor"} for row in rows[:limit]]
+    return {"items":items,"next_cursor":cursor}

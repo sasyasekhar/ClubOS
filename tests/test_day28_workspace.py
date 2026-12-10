@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from app.config.database import SessionLocal
-from app.models import ActivityRevision, ClubMembership, ClubReview, NotificationRead, School, SchoolAdmin
+from app.models import ActivityReview, ActivityRevision, ClubMembership, ClubReview, NotificationRead, School, SchoolAdmin
 from app.models.enums import ActivityRevisionStatus as Status, ClubRole
 from test_academic_year_closure_finalization import run_finalization
 from test_academic_year_closure_workflow import add_activity, client, designated, scenario, set_request_deadline
@@ -103,9 +103,12 @@ def test_notification_reads_concurrency_and_revoked_membership(client, scenario)
     with ThreadPoolExecutor(2) as pool:
         assert list(pool.map(read, ["teacher", "teacher_tab"])) == [204, 204]
     assert get(client, scenario, count_path, "teacher")["unread_count"] == 1
+    assert [row["event_key"] for row in notifications(client, scenario, "teacher_tab")["items"]] == [two["event_key"]]
     for _ in range(2):
-        assert client.post("/notifications/read-all", headers=scenario.auth("teacher")).status_code == 204
+        response = client.post("/notifications/read-all", headers=scenario.auth("teacher"))
+        assert response.status_code == 204 and response.headers["X-ClubOS-Unread-Count"] == "0"
     assert get(client, scenario, count_path, "teacher")["unread_count"] == 0
+    assert notifications(client, scenario, "teacher_tab")["items"] == []
     with SessionLocal.begin() as db:
         assert db.scalar(select(func.count()).select_from(NotificationRead).where(
             NotificationRead.account_id == scenario.accounts["teacher"])) == 2
@@ -214,7 +217,7 @@ def test_club_decisions_and_invitation_responses(client, scenario):
             assert client.post(f"/clubs/{club}/reviews", headers=admin_headers,
                                json={"decision":"CHANGES_REQUESTED","comments":"Private edits"}).status_code == 201
         items = notifications(client, scenario, "student")["items"]
-        assert [(row["kind"], row["read_at"] is None) for row in items] == [("club_decision", True), ("invitation_response", False)]
+        assert [(row["kind"], row["read_at"] is None) for row in items] == [("club_decision", True)]
         assert "Private edits" not in str(items)
         assert get(client, scenario, "/notifications/unread-count", "student") == {"unread_count":1}
     finally:
@@ -238,3 +241,26 @@ def test_replacing_publication_between_pages_never_repeats_activity(client, scen
     rest = get(client, scenario, path, "student", after=first["next_cursor"])
     assert len(rest["items"]) == 2
     assert shown["activity_id"] not in [row["activity_id"] for row in rest["items"]]
+
+
+def test_opened_notification_is_scoped_to_its_record_and_preserves_tasks(client, scenario):
+    with SessionLocal.begin() as db:
+        club, activity, (revision,) = add_activity(db, scenario, Status.PENDING)
+    detail = f"/clubs/{club}/activities/{activity}/revisions/{revision}"
+    review = client.post(detail+"/review", headers=scenario.auth("teacher") | {"Idempotency-Key":str(uuid4())},
+                         json={"decision":"CHANGES_REQUESTED", "comments":"Add a materials list."})
+    review_id = UUID(review.json()["review_id"])
+    item, = notifications(client, scenario, "student")["items"]
+    receipt = f"/notifications/{item['event_key']}/read"
+    student = scenario.auth("student")
+    assert client.post(receipt, headers=student, params={"destination":"/app/clubs"}).status_code == 404
+    assert len(notifications(client, scenario, "student")["items"]) == 1
+    assert client.get(detail, headers=student).status_code == 200
+    result = client.post(receipt, headers=student, params={"destination":item["href"]})
+    assert result.status_code == 204 and result.headers["X-ClubOS-Unread-Count"] == "0"
+    assert notifications(client, scenario, "student")["items"] == []
+    approvals = get(client, scenario, "/workspace/approvals/activities", "student")
+    assert approvals["CHANGES_REQUESTED"]["items"][0]["revision_id"] == str(revision)
+    with SessionLocal() as db:
+        assert db.get(ActivityReview, review_id).comments == "Add a materials list."
+        assert db.get(ActivityRevision, revision).status == Status.CHANGES_REQUESTED

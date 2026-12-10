@@ -260,11 +260,12 @@ test("club directory ignores stale search results", async ({page,browserName}) =
   const search=page.getByRole("searchbox",{name:"Club name"});
   let release;
   const gate = new Promise(resolve=>{release=resolve;});
-  await page.route("**/workspace/school-clubs?q=Art",async route=>{
+  const artSearch=url=>url.pathname==="/workspace/school-clubs" && url.searchParams.get("q")==="Art";
+  await page.route(artSearch,async route=>{
     await gate;
     await route.fulfill({json:{items:[{id:"old",name:"Outdated match"}],next_cursor:null}}).catch(()=>{});
   });
-  const started=page.waitForRequest("**/workspace/school-clubs?q=Art");
+  const started=page.waitForRequest(req=>artSearch(new URL(req.url())));
   await search.fill("Art");
   await started;
   await search.fill("Robotics");

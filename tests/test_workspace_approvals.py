@@ -191,3 +191,38 @@ def test_club_edit_targets_follow_revision_state_and_are_private(client, scenari
     for status in ("APPROVED", "PENDING"):
         assert rows[status]["edit_revision_id"] is None
         assert not rows[status]["can_replace"]
+
+
+def test_school_directory_orders_current_publications_and_searches_past_first_page(client, scenario):
+    from datetime import datetime, timedelta, timezone
+    from app.models import Activity, Club
+
+    with SessionLocal.begin() as db:
+        stamp = datetime.now(timezone.utc)
+        fixtures = {}
+        for name, state, age in [
+            ("Older publication", Status.APPROVED, 5), ("Newest publication", Status.APPROVED, 2),
+            ("Private pending activity", Status.PENDING, 0), ("No activities", None, 0),
+            ("Hidden rejected activity", Status.REJECTED, 0),
+        ]:
+            club, activity, _ = add_activity(db, scenario, *((state,) if state else ()))
+            db.get(Club, club).name = name
+            db.get(Activity, activity).created_at = stamp - timedelta(days=age)
+            fixtures[name] = club
+
+    path = "/workspace/school-clubs"
+    teacher = scenario.auth("teacher")
+
+    def page(**params):
+        result = client.get(path, headers=teacher, params={"recent":True,"limit":3,**params})
+        assert result.status_code == 200, result.text
+        return result.json()
+
+    first = page()
+    second = page(after=first["next_cursor"])
+    names = [record["name"] for record in first["items"] + second["items"]]
+    assert names[:2] == ["Newest publication","Older publication"]
+    assert names[2:] == sorted(names[2:], key=fixtures.get, reverse=True)
+    assert second["next_cursor"] is None
+    assert page(q="Hidden rejected")["items"][0]["name"] == "Hidden rejected activity"
+    assert client.get(path, headers=teacher, params={"recent":True,"after":"malformed"}).status_code == 422

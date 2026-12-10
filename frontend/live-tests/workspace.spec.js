@@ -115,7 +115,7 @@ test("desktop and mobile controls retain focus, contrast, rounded edges and safe
   for(const width of [320,390,768,1024,1440]) {
     await page.setViewportSize({width,height:850});
     await page.goto("/app/clubs");
-    await page.getByText("Register a new club",{exact:true}).click();
+    await page.getByRole("button",{name:"Register a new club",exact:true}).click();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await expect(page.getByRole("button",{name:"View your clubs",exact:true})).toBeVisible();
     const select=page.getByLabel("Teacher",{exact:true});
@@ -178,9 +178,8 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   await expect(page.getByText("End of publications.")).toBeVisible();
   await bell.click();
   await expect(page.getByRole("heading",{name:"Completion window ended"})).toBeVisible();
-  await page.getByRole("button",{name:"Mark as read",exact:true}).click();
-  await expect(page.getByText("0 unread",{exact:true})).toBeVisible();
   await page.locator(".row-link").first().click();
+  await expect(page.locator("#workspace-notifications")).toHaveAccessibleName("Notifications");
   await expect(page.getByRole("heading",{name:"Pending review monitoring"})).toBeVisible();
   await confirmAction(page,"Confirm closure");
   const download=page.waitForEvent("download");
@@ -355,7 +354,7 @@ test("student has four primary destinations and contextual activity links", asyn
   await expect(desktop.locator("[aria-current]")).toHaveAccessibleName("Clubs");
   await page.goBack();
   await page.getByRole("link", {name: "Become a representative", exact: true}).click();
-  await expect(page.getByText("Become a club representative", {exact: true}).locator("..")).toHaveAttribute("open", "");
+  await expect(page.getByRole("dialog",{name:"Become a club representative"})).toBeVisible();
   await page.goBack();
   await page.getByRole("link", {name: "New activity", exact: true}).click();
   await expect(desktop.locator("[aria-current]")).toHaveAccessibleName("Approvals");

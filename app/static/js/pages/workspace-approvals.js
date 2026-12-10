@@ -1,3 +1,4 @@
+import { acknowledgeNotification } from "../components/notification-receipts.js";
 import { closeDialog } from "../core/layout.js";
 import { byId, button, element, link, message, pageURL, query, request, section } from "../core/workspace-ui.js";
 import { applyStatusStyle, clubSymbol, dateLabel, icon } from "../components/workspace-cards.js";
@@ -200,7 +201,7 @@ export function approvalsPage() {
                 const trigger = event.currentTarget;
                 trigger.disabled = true;
                 try {
-                  await request("/notifications/" + row.event_key + "/read", {method:"POST"});
+                  await acknowledgeNotification(row.event_key);
                   if (ticket !== generation) return;
                   const focusWasOnRow = card.contains(document.activeElement) || document.activeElement === document.body;
                   card.inert=true;
@@ -216,7 +217,6 @@ export function approvalsPage() {
                     target.focus();
                   }
                   statusLine.textContent = row.title + " marked as read.";
-                  document.dispatchEvent(new Event("clubos-notification-read"));
                 } catch (error) {
                   if (ticket === generation) statusLine.textContent = message(error);
                   trigger.disabled = false;

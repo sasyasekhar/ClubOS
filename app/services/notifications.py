@@ -172,7 +172,7 @@ def inbox(db, viewer, after, limit):
     source = _events(db, viewer)
     c = source.c
     query = select(c.event_key, c.kind, c.occurred_at, c.href, c.priority, c.decision, c.deadline, NotificationRead.read_at
-                   ).select_from(_with_reads(source, viewer))
+                   ).select_from(_with_reads(source, viewer)).where(NotificationRead.read_at.is_(None))
     if after is not None:
         try:
             tier, stamp, key = after.split("/", 2)
@@ -190,12 +190,15 @@ def inbox(db, viewer, after, limit):
     return {"items": [dict(row) for row in rows[:limit]], "next_cursor": cursor}
 
 
-def mark_read(db: Session, viewer: Account, key: str | None):
+def mark_read(db: Session, viewer: Account, key: str | None, destination: str | None = None):
     source = _events(db, viewer)
     c = source.c
     selected = select(literal(viewer.id), c.event_key, c.year_id, c.audit_id)
+    matching = c.event_key == key
+    if destination is not None:
+        matching = and_(matching, c.href == destination)
     if key is not None:
-        selected = selected.where(c.event_key == key)
+        selected = selected.where(matching)
     # A single statement fixes the set visible at click time. Stable lock order permits concurrent retries.
     write = insert(NotificationRead).from_select(
         ["account_id", "event_key", "academic_year_id", "audit_id"], selected.order_by(c.event_key),
@@ -204,6 +207,8 @@ def mark_read(db: Session, viewer: Account, key: str | None):
         db.execute(write)
     else:
         inserted = db.scalar(write.returning(NotificationRead.event_key))
-        if inserted is None and not db.scalar(select(c.event_key).where(c.event_key == key)):
+        if inserted is None and not db.scalar(select(c.event_key).where(matching)):
             raise ActivityError(404, "Notification unavailable.")
+    remaining = unread_count(db, viewer)
     db.commit()
+    return remaining

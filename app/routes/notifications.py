@@ -37,14 +37,15 @@ def count_notifications(response: Response, viewer: Account = Depends(require_ac
 
 @router.post("/read-all", status_code=204)
 def read_all(response: Response, viewer: Account = Depends(require_account), db: Session = Depends(get_db)):
-    _private_result(response, mark_read, db, viewer, None)
+    response.headers["X-ClubOS-Unread-Count"] = str(_private_result(response, mark_read, db, viewer, None))
 
 
 @router.post("/{key}/read", status_code=204)
 def read_one(
     response: Response,
     key: str = Path(max_length=120, pattern=r"^[a-z_]+\.[0-9a-f.-]+$"),
+    destination: str | None = Query(default=None, max_length=350),
     viewer: Account = Depends(require_account),
     db: Session = Depends(get_db),
 ):
-    _private_result(response, mark_read, db, viewer, key)
+    response.headers["X-ClubOS-Unread-Count"] = str(_private_result(response, mark_read, db, viewer, key, destination))

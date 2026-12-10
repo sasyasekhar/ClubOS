@@ -26,10 +26,14 @@ def seed():
             fixtures[browser]["lifecycle"] = seed_school(db, lifecycle=True)
             fixtures[browser]["redesign"] = seed_redesign(db)
             fixtures[browser]["identity_images"] = seed_redesign(db)
+            fixtures[browser]["inbox"] = seed_redesign(db)
+            fixtures[browser]["adaptive_empty"] = seed_school(db,lifecycle=False,with_club=False)
+            fixtures[browser]["adaptive_short"] = seed_redesign(db,extra_clubs=2)
+            fixtures[browser]["adaptive_many"] = seed_redesign(db,extra_clubs=22)
     return fixtures
 
 
-def seed_school(db, *, lifecycle, represented=True):
+def seed_school(db, *, lifecycle, represented=True, with_club=True):
     ident = uuid4().hex[:12]
     secret = uuid4().hex
     school = School(name="Test school " + ident, school_code="CLB-" + ident)
@@ -48,6 +52,8 @@ def seed_school(db, *, lifecycle, represented=True):
         users[label] = account
     db.flush()
     db.add(SchoolAdmin(school_id=school.id, account_id=users["admin"].id))
+    if not with_club:
+        return {**{key:user.username for key,user in users.items()}, "school":school.name, "password":secret}
     club = Club(school_id=school.id, academic_year_id=year.id, created_by=users["student"].id,
                 name="Test Nature Club", category="Science", status=ClubStatus.ACTIVE)
     db.add(club)
@@ -75,7 +81,7 @@ def seed_school(db, *, lifecycle, represented=True):
             "school":school.name, "password":secret}
 
 
-def seed_redesign(db):
+def seed_redesign(db, *, extra_clubs=0):
     data = seed_school(db, lifecycle=False)
     club = db.get(Club, data["club"])
     year = db.get(AcademicYear, club.academic_year_id)
@@ -92,6 +98,9 @@ def seed_redesign(db):
     represented = Club(school_id=school.id, academic_year_id=year.id, created_by=student.id,
                        name="Robotics Club", category="Technology", status=ClubStatus.ACTIVE, icon_key="bot", colour_key="stone")
     db.add_all([other, represented])
+    for index in range(extra_clubs):
+        db.add(Club(school_id=school.id, academic_year_id=year.id, created_by=student.id,
+                    name=f"Workshop Club {index+1:02}", category="Projects", status=ClubStatus.ACTIVE))
     db.flush()
     db.add(ClubMembership(club_id=represented.id, account_id=student.id, role=ClubRole.STUDENT_REP,
                           status=MembershipStatus.ACTIVE, start_date=year.start_date))
