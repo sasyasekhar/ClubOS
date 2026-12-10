@@ -1,4 +1,5 @@
 import {ask, button, element, field, formFor, link, message, pageURL, query, request, section} from "../core/workspace-ui.js";
+import { closeDialog } from "../core/layout.js";
 
 let activeEditor;
 
@@ -9,6 +10,23 @@ export async function saveBeforeLeaving(trigger) {
     return ask("Your latest draft changes could not be saved. Leaving will discard these changes. Stay on this page to retry.",
       "Leave without saving", trigger);
   }
+}
+
+export function guardDraftDialog(closer, signal, editor) {
+  const dialog=closer.closest("dialog");
+  let closing=false;
+  async function finish(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (closing) return;
+    closing=true;
+    try {
+      if (await saveBeforeLeaving(closer)) closeDialog(dialog);
+    } finally {closing=false;}
+  }
+  closer.addEventListener("click",finish,{signal});
+  dialog.addEventListener("cancel",finish,{signal});
+  signal.addEventListener("abort",editor.dispose,{once:true});
 }
 
 export function activityEditor(parent, club, data = {}, {correction, onSubmitted = () => location.reload()} = {}) {

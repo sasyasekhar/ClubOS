@@ -29,7 +29,7 @@ from app.services.impersonation import ImpersonationError, current_impersonation
 from app.services.sessions import AuthenticationContext, database_now
 
 from app.services.workspace_approvals import APPROVAL_STATUSES, approvals
-from app.services.workspace_clubs import club_details, recent_activities
+from app.services.workspace_clubs import club_details, club_drafts, recent_activities
 
 router = APIRouter(prefix="/workspace", tags=["Workspace"])
 
@@ -101,6 +101,7 @@ def club_requests(response: Response, after: UUID | None = None, club_id: UUID |
 
 @router.get("/teacher-options")
 def teacher_options(response: Response, q: str = Query(default="", max_length=100), after: UUID | None = None,
+                    teacher_id: UUID | None = None,
                     viewer: Account = Depends(require_roles(AccountType.STUDENT, AccountType.SCHOOL_ADMIN)),
                     db: Session = Depends(get_db)):
     response.headers.update(PRIVATE_HEADERS)
@@ -115,6 +116,8 @@ def teacher_options(response: Response, q: str = Query(default="", max_length=10
     )
     if after:
         query = query.where(Account.id > after)
+    if teacher_id:
+        query = query.where(Account.id == teacher_id)
     rows = db.execute(query.order_by(Account.id).limit(21)).mappings().all()
     return {"items": [dict(row) for row in rows[:20]], "next_cursor": rows[19].id if len(rows) > 20 else None}
 
@@ -257,5 +260,16 @@ def workspace_club_details(club_id: UUID, response: Response, after: str | None 
     response.headers.update(PRIVATE_HEADERS)
     try:
         return club_details(db, viewer, club_id, after, limit)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+
+
+@router.get("/clubs/{club_id}/drafts")
+def workspace_club_drafts(club_id: UUID, response: Response, after: str | None = Query(default=None, max_length=150),
+                          limit: int = Query(default=20, ge=1, le=50),
+                          viewer: Account = Depends(require_roles(AccountType.STUDENT)), db: Session = Depends(get_db)):
+    response.headers.update(PRIVATE_HEADERS)
+    try:
+        return club_drafts(db, viewer, club_id, after, limit)
     except ActivityError as exc:
         raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc

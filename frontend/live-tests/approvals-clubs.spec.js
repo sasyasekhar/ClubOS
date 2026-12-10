@@ -192,17 +192,19 @@ test("club pencil controls use authorized revision workflows", async ({page,brow
   await expect(page.getByRole("button",{name:"Edit club details"})).toHaveCount(0);
   await expect(row(page,"Garden habitat map").getByRole("button",{name:"Edit activity"})).toBeVisible();
   const pending = page.getByText("Awaiting approval · Unpublished").first().locator("xpath=ancestor::article");
-  await expect(pending.getByRole("link",{name:"Edit activity"})).toHaveCount(0);
+  await expect(pending.getByRole("button",{name:"Edit activity"})).toHaveCount(0);
   const publication = row(page,"Community compost workshop").filter({hasNot:page.getByText("draft",{exact:true})});
-  const pencil = publication.getByRole("link",{name:"Edit activity"});
+  const pencil = publication.getByRole("button",{name:"Edit activity"});
   await pencil.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading",{name:"Prepare a replacement"})).toBeVisible();
   await page.getByRole("button",{name:"Create replacement draft"}).click();
   await expect(page.getByRole("form",{name:"Edit draft"})).toBeVisible();
-  const editURL = new URL(page.url());
-  await page.goto("/app/club?club="+data.club);
-  await expect(publication.getByRole("link",{name:"Edit activity"})).toHaveAttribute("href",new RegExp(editURL.searchParams.get("revision")));
+  await expect(page).toHaveURL(/\/app\/club\?/);
+  await page.getByRole("dialog",{name:"Edit draft"}).getByRole("button",{name:"Close"}).click();
+  await page.reload();
+  await publication.getByRole("button",{name:"Edit activity"}).click();
+  await expect(page.getByRole("dialog",{name:"Edit draft"}).getByLabel("Title")).toHaveValue("Community compost workshop");
 });
 
 test("club appearance picker previews, cancels and saves with keyboard controls", async ({page,browserName}) => {
@@ -224,27 +226,32 @@ test("club appearance picker previews, cancels and saves with keyboard controls"
   if (previews) await page.screenshot({path:join(previews,"registration-appearance.png"),fullPage:true});
 
   await page.goto("/app/club?club="+data.club);
-  const trigger=page.getByRole("button",{name:"Customize club appearance"});
+  const trigger=page.getByRole("button",{name:"Edit club",exact:true});
+  const edit=page.getByRole("dialog",{name:"Edit club"});
   await trigger.click();
-  await expect(picker.getByRole("radio",{name:"leaf",exact:true})).toBeChecked();
-  await expect(picker.getByRole("button",{name:"Cancel",exact:true})).toHaveCount(1);
-  await picker.getByRole("radio",{name:"Forest green",exact:true}).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(edit.getByRole("tab",{name:"Club icon & logo"})).toHaveAttribute("aria-selected","true");
+  await expect(edit.getByRole("radio",{name:"leaf",exact:true})).toBeChecked();
+  await expect(edit.getByRole("button",{name:"Cancel",exact:true})).toHaveCount(1);
+  await edit.getByRole("radio",{name:"Forest green",exact:true}).focus();
   await page.keyboard.press("Space");
-  await expect(picker.locator(".appearance-preview .club-identity-icon")).toHaveAttribute("data-colour","forest");
+  await expect(edit.locator(".appearance-preview .club-identity-icon")).toHaveAttribute("data-colour","forest");
   await page.keyboard.press("Escape");
+  await page.getByRole("dialog",{name:"Confirm action"}).getByRole("button",{name:"Discard changes"}).click();
   await expect(trigger).toBeFocused();
   await expect(page.locator(".club-information .club-identity-icon")).toHaveAttribute("data-colour","olive");
 
   await trigger.click();
-  await picker.getByRole("radio",{name:"Antique gold",exact:true}).check();
-  await picker.getByRole("radio",{name:"telescope",exact:true}).check();
+  await edit.getByRole("tab",{name:"Club icon & logo"}).click();
+  await edit.getByRole("radio",{name:"Antique gold",exact:true}).check();
+  await edit.getByRole("radio",{name:"telescope",exact:true}).check();
   if (previews) await page.screenshot({path:join(previews,"appearance-picker-desktop.png")});
   await page.setViewportSize({width:390,height:844});
-  expect(await picker.evaluate(node=>node.scrollWidth)).toBeLessThanOrEqual(390);
-  expect(await picker.evaluate(node=>getComputedStyle(node).animationName)).toBe("none");
+  expect(await edit.evaluate(node=>node.scrollWidth)).toBeLessThanOrEqual(390);
+  expect(await edit.evaluate(node=>getComputedStyle(node).animationName)).toBe("none");
   if (previews) await page.screenshot({path:join(previews,"appearance-picker-mobile.png")});
-  await picker.getByRole("button",{name:"Save appearance"}).click();
-  await expect(page.getByText("Club appearance saved.")).toBeVisible();
+  await edit.getByRole("button",{name:"Save changes"}).click();
+  await expect(page.locator(".success-feedback")).toHaveText("✓Changes saved");
   await page.locator("#identity summary").click();
   await page.getByRole("button",{name:"Sign out"}).click();
   await expect(page).toHaveURL(/\/login$/);

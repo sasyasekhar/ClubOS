@@ -31,8 +31,8 @@ export function activityDetails(parent, data, url) {
   parent.append(files);
 }
 
-export function publicationDialog(trigger, row, representative = false) {
-  workspaceDialog(trigger, row.title, async (content, signal) => {
+export function publicationDialog(trigger, row, representative = false, actions) {
+  workspaceDialog(trigger, row.title, async (content, signal, closer) => {
     const url = revisionURL(row);
     if (!representative) {
       activityDetails(content, row);
@@ -43,5 +43,6 @@ export function publicationDialog(trigger, row, representative = false) {
     if (signal.aborted) return;
     loading.remove();
     activityDetails(content, detail, url);
+    actions?.(content,signal,closer);
   });
 }

@@ -149,7 +149,7 @@ def edit_activity_draft(
         if revision.status == ActivityRevisionStatus.DRAFT and not changed_fields:
             return response_for(revision)
 
-        require_completion_window_open(db, year, ActivityError)
+        saved_at = require_completion_window_open(db, year, ActivityError)
         if revision.status != ActivityRevisionStatus.DRAFT:
             raise ActivityError(409, "Revision is not editable.")
 
@@ -157,6 +157,7 @@ def edit_activity_draft(
             setattr(revision, field, value)
 
         revision.edit_version += 1
+        revision.last_saved_at = saved_at
         db.add(AuditLog(
             actor_account_id=student.id,
             action="ACTIVITY_DRAFT_UPDATED",
@@ -223,7 +224,7 @@ def autosave_activity(db, student, club_id, activity_id, revision_id, data, key)
     from app.services.operation_receipts import find_receipt, stage_receipt
     try:
         revision, year = authorized_revision(db, student, club_id, activity_id, revision_id)
-        require_completion_window_open(db, year, ActivityError)
+        saved_at = require_completion_window_open(db, year, ActivityError)
         if revision.status != ActivityRevisionStatus.DRAFT:
             raise ActivityError(409, "This draft is no longer editable.")
         operation = uuid5(NAMESPACE_URL, f"clubos:autosave:{student.id}:{revision.id}:{key}")
@@ -238,6 +239,7 @@ def autosave_activity(db, student, club_id, activity_id, revision_id, data, key)
         for field, value in values.items():
             setattr(revision, field, value)
         revision.edit_version += 1
+        revision.last_saved_at = saved_at
         stage_receipt(db, operation, "ACTIVITY_AUTOSAVED", payload)
         db.commit()
         return response_for(revision)

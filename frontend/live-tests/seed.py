@@ -30,6 +30,7 @@ def seed():
             fixtures[browser]["adaptive_empty"] = seed_school(db,lifecycle=False,with_club=False)
             fixtures[browser]["adaptive_short"] = seed_redesign(db,extra_clubs=2)
             fixtures[browser]["adaptive_many"] = seed_redesign(db,extra_clubs=22)
+            fixtures[browser]["club_refinements"] = seed_club_refinements(db)
     return fixtures
 
 
@@ -137,6 +138,20 @@ def seed_redesign(db, *, extra_clubs=0):
         activity(club, title, "Club members recorded their observations and shared the results at our weekly meeting.", day, approved)
     activity(other, "Printmaking workshop", "Students carved and printed lino blocks inspired by the school garden.", 29, approved)
     activity(other, "Student gallery opening", "The club exhibited twelve pieces selected by its members.", 15, approved)
+    return data
+
+
+def seed_club_refinements(db):
+    data = seed_redesign(db)
+    current = db.scalar(select(ActivityRevision).join(Activity).where(
+        Activity.club_id == data["club"], ActivityRevision.title == "Campus bird count",
+    ))
+    current.revision_number = 2
+    db.flush()
+    db.add(ActivityRevision(activity_id=current.activity_id, revision_number=1,
+                            title="Earlier bird count", description="Notes from the first survey.",
+                            activity_date=current.activity_date, superseded_at=datetime.now(timezone.utc) - timedelta(days=5),
+                            status=ActivityRevisionStatus.APPROVED))
     return data
 
 

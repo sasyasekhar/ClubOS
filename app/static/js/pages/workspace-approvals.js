@@ -1,9 +1,8 @@
 import { acknowledgeNotification } from "../components/notification-receipts.js";
-import { closeDialog } from "../core/layout.js";
 import { byId, button, element, link, message, pageURL, query, request, section } from "../core/workspace-ui.js";
 import { applyStatusStyle, clubSymbol, dateLabel, icon } from "../components/workspace-cards.js";
 import { dialogLoading, workspaceDialog } from "../components/workspace-dialog.js";
-import { activityEditor, saveBeforeLeaving } from "./activity-editor.js";
+import { activityEditor, guardDraftDialog } from "./activity-editor.js";
 import { activityDetails, revisionURL } from "./workspace-activity-details.js";
 
 const tabs = [
@@ -47,20 +46,7 @@ export function correctionModal(trigger, row) {
     const editor = activityEditor(content, row.club_id, draft, {
       correction:{id:row.revision_id, url:url+"/correct", fields},
     });
-    const dialog = closer.closest("dialog");
-    let closing = false;
-    async function finish(event) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (closing) return;
-      closing = true;
-      try {
-        if (await saveBeforeLeaving(closer)) closeDialog(dialog);
-      } finally { closing = false; }
-    }
-    closer.addEventListener("click", finish, {signal});
-    dialog.addEventListener("cancel", finish, {signal});
-    signal.addEventListener("abort", editor.dispose, {once:true});
+    guardDraftDialog(closer,signal,editor);
   });
 }
 

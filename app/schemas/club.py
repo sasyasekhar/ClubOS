@@ -57,6 +57,17 @@ class ClubRequest(BaseModel):
         return self
 
 
+class ClubEditableFields(ClubAppearance):
+    name: ClubName
+    description: str | None = Field(default=None, max_length=5000)
+
+
+class ClubEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected: ClubEditableFields
+    changes: ClubEditableFields
+
+
 class ClubRegistrationRequest(ClubRequest):
     appearance: ClubAppearance | None = None
 

@@ -11,6 +11,7 @@ from app.services.academic_year_write_guard import expired_completion_window
 from app.services.activity_drafts import ActivityError
 from app.services.activity_publications import _publications, current_publication_page, publication_school
 from app.services.dashboard import get_dashboard_club
+from app.services.history_retention import RETENTION_PERIOD
 
 
 def _active_membership(viewer, role=None):
@@ -21,6 +22,46 @@ def _active_membership(viewer, role=None):
     if role is not None:
         membership = membership.where(ClubMembership.role == role)
     return membership.exists()
+
+
+def _drafts(club_id):
+    return select(ActivityRevision).join(Activity).where(
+        Activity.club_id == club_id, ActivityRevision.status == "DRAFT", ActivityRevision.content_purged_at.is_(None),
+    )
+
+
+def club_drafts(db, viewer, club_id, after, limit):
+    school = publication_school(db, viewer)
+    access = db.execute(select(
+        _active_membership(viewer, ClubRole.STUDENT_REP),
+        (Club.status == "ACTIVE") & (AcademicYear.status == "ACTIVE") & ~expired_completion_window(AcademicYear.id),
+    ).select_from(Club).join(AcademicYear, AcademicYear.id == Club.academic_year_id).where(
+        Club.id == club_id, Club.school_id == school, AcademicYear.school_id == school,
+    )).one_or_none()
+    if access is None:
+        raise ActivityError(404, "Club not found.")
+    if not all(access):
+        raise ActivityError(403, "An active student representative in a writable academic year is required.")
+    saved = func.coalesce(ActivityRevision.last_saved_at, ActivityRevision.created_at)
+    order = (saved, ActivityRevision.id)
+    query = _drafts(club_id).with_only_columns(
+        ActivityRevision.id.label("revision_id"), ActivityRevision.activity_id, ActivityRevision.title,
+        saved.label("last_saved_at"), ActivityRevision.last_saved_at.is_not(None).label("has_save_timestamp"),
+        ActivityRevision.edit_version,
+    )
+    if after:
+        try:
+            stamp, revision = after.split("/")
+            moment = datetime.fromisoformat(stamp)
+            if moment.tzinfo is None:
+                raise ValueError
+            query = query.where(tuple_(*order) < (moment, UUID(revision)))
+        except ValueError as exc:
+            raise ActivityError(422, "Invalid draft cursor.") from exc
+    rows = db.execute(query.order_by(*(column.desc() for column in order)).limit(limit + 1)).mappings().all()
+    last = rows[limit - 1] if len(rows) > limit else None
+    return {"items": [dict(row) for row in rows[:limit]],
+            "next_cursor": f"{last.last_saved_at.isoformat()}/{last.revision_id}" if last else None}
 
 
 def recent_activities(db, viewer):
@@ -58,10 +99,19 @@ def _activity_feed(school, can_see_pending, can_edit=False):
             (ActivityRevision.is_published & ~pending_review & ~latest_changes, draft),
         ).label("edit_revision_id")
         replace = (ActivityRevision.is_published & draft.is_(None) & ~pending_review & ~latest_changes).label("can_replace")
+        prior = aliased(ActivityRevision)
+        latest_prior = select(prior.id).where(
+            prior.activity_id == Activity.id, prior.status == "APPROVED", ~prior.is_published,
+            prior.superseded_at.is_not(None),
+        ).correlate(Activity).order_by(prior.superseded_at.desc(), prior.revision_number.desc()).limit(1).scalar_subquery()
+        recover = (ActivityRevision.is_published & select(other.id).where(
+            other.id == latest_prior, other.content_purged_at.is_(None),
+            other.superseded_at > func.statement_timestamp() - RETENTION_PERIOD,
+        ).exists()).label("can_recover")
     query = _publications(school, include_private=private).where(
         AcademicYear.status == "ACTIVE",
     ).add_columns(ActivityRevision.status, Activity.created_at).order_by(None)
-    return query.add_columns(edit, replace) if can_edit else query
+    return query.add_columns(edit, replace, recover) if can_edit else query
 
 
 def club_details(db, viewer, club_id, after, limit):
@@ -106,5 +156,6 @@ def club_details(db, viewer, club_id, after, limit):
     return {"id": club.id, "name": club.name, "description": club.description, "category": club.category,
             "status": club.status, "icon_key": club.icon_key, "colour_key": club.colour_key, "representatives": dict(reps), "represented": represented,
             "can_add": can_edit,
+            "draft_count": db.scalar(select(func.count()).select_from(_drafts(club_id).subquery())) if can_edit else None,
             "can_review": can_review,
             "activities": {"items": [dict(row) for row in rows[:limit]], "next_cursor": cursor}}

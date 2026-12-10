@@ -1,9 +1,12 @@
 import { closeDialog } from "../core/layout.js";
 import { chooseClubAppearance } from "../components/club-appearance.js";
+import { editClubDialog } from "../components/club-edit.js";
+import { successFeedback } from "../components/success-feedback.js";
 import { dialogLoading, workspaceDialog } from "../components/workspace-dialog.js";
 import { correctionModal } from "./workspace-approvals.js";
 import { publicationDialog, revisionURL } from "./workspace-activity-details.js";
 import { activityEditor } from "./activity-editor.js";
+import { draftList, openActivityDraft, showCreatedDraft } from "./club-drafts.js";
 import {applyStatusStyle, badge, clubCard, clubSymbol, disclosure, icon, dateLabel} from "../components/workspace-cards.js";
 import { authFetch } from "../session.js";
 import { action, ask, button, countLabel, element, field, formFor, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
@@ -75,7 +78,7 @@ function review(parent, url, name, selected = "APPROVED", extra = {}, allowDecis
       confirm:`Submit “${readable(data.decision)}” for ${name}? ${data.comments}`};
   });
 }
-function activityForm(parent, url, club, data = {}, mode = "create") {
+function activityForm(parent, url, club, data = {}, mode = "create", complete) {
   if(mode==="create" || mode==="edit") return activityEditor(parent,club,data);
   const label = {create:"Create draft",edit:"Save draft",correct:"Create corrected draft",replace:"Create replacement draft"}[mode];
   const form = formFor(parent,label);
@@ -84,10 +87,36 @@ function activityForm(parent, url, club, data = {}, mode = "create") {
     ["activity_date","Activity date","date"],["category","Category (optional)","text",2,100],
   ]) field(form,name,title,type,{value:data[name],min,max,optional:name==="category"});
   action(form,label, values => ({url,body:{...values,category:values.category.trim() || null},method:mode==="edit"?"PUT":"POST",
-    replay:mode!=="edit",next:result=>revisionLink(club,result)}));
+    replay:mode!=="edit",next:result=>revisionLink(club,result),complete}));
 }
 function mutation(parent,label,operation) {
   action(formFor(parent,label),label,() => operation);
+}
+function previousVersion(parent, base, club, complete, signal) {
+  const status=element("p",null,"feedback");
+  status.setAttribute("role","status");
+  const trigger=button("Preview previous version",async ()=>{
+    trigger.disabled=true;
+    status.textContent="Loading previous version…";
+    try {
+      const prior=await request(base+"/previous-version");
+      if (signal?.aborted) return;
+      status.textContent="";
+      record(parent,prior.title,[prior.activity_date,prior.description,prior.category,
+        "Recovery deadline " + new Date(prior.recovery_expires_at).toLocaleString(),
+        ...prior.attachments.map(file=>file.file_name),
+        prior.unavailable_attachment_count ? `${prior.unavailable_attachment_count} unavailable attachments` : ""].filter(Boolean).join("\n"));
+      mutation(parent,"Restore as draft",{url:base+"/restore-previous-version",body:{expected_revision_id:prior.revision_id},
+        replay:true,confirm:`Restore revision ${prior.revision_number} of “${prior.title}” as a new draft? The current publication stays available.`,
+        next:result=>revisionLink(club,result),complete:complete && (result=>complete(result,prior))});
+      trigger.remove();
+    } catch(error) {
+      if (signal?.aborted) return;
+      status.textContent=error.status===404 ? "No previous version is available." : message(error);
+      trigger.disabled=false;
+    }
+  });
+  parent.append(trigger,status);
 }
 export async function revisionPage(ctx) {
   const club=identifier("club"), activity=identifier("activity"), revision=identifier("revision");
@@ -133,20 +162,7 @@ export async function revisionPage(ctx) {
   }
   if (data.is_published) {
     const previous = section("Previous published version");
-    const trigger = button("Preview previous version",async () => {
-      trigger.disabled=true;
-      try {
-        const prior=await request(base+"/previous-version");
-        record(previous,prior.title,[prior.activity_date,prior.description,prior.category,
-          "Recovery deadline " + new Date(prior.recovery_expires_at).toLocaleString(),
-          ...prior.attachments.map(file=>file.file_name),`${prior.unavailable_attachment_count} unavailable attachments`].filter(Boolean).join("\n"));
-        mutation(previous,"Restore as draft",{url:base+"/restore-previous-version",body:{expected_revision_id:prior.revision_id},
-          replay:true,confirm:`Restore revision ${prior.revision_number} of “${prior.title}” as a new draft? The current publication stays available.`,
-          next:result=>revisionLink(club,result)});
-        trigger.remove();
-      } catch(error) { previous.querySelector("[role=status]").textContent = error.status===404 ? "No previous version is available." : message(error); trigger.disabled=false; }
-    });
-    const status=element("p"); status.setAttribute("role","status"); previous.append(trigger,status);
+    previousVersion(previous,base,club);
   }
 }
 
@@ -164,13 +180,18 @@ export function teacherPicker(form) {
       if (after) params.set("after",after);
       const data=await request("/workspace/teacher-options?"+params);
       if(ticket!==version) return;
-      for(const t of data.items) teacher.add(new Option(t.full_name+" · "+t.id.slice(0,8),t.id));
+      for(const t of data.items) {
+        if (!Array.from(teacher.options).some(option=>option.value===t.id))
+          teacher.add(new Option(t.full_name+" · "+t.id.slice(0,8),t.id));
+      }
       cursor=data.next_cursor; more.hidden=!cursor; status.textContent=data.items.length ? "Choose a teacher from the results." : "No teachers found.";
     } catch(error) { if(ticket===version) status.textContent=message(error)+" Search again to retry."; }
     finally { if(ticket===version) more.disabled=false; }
   }
   search.addEventListener("input",()=>{
+    const selected=teacher.value ? teacher.selectedOptions[0] : null;
     const ticket=++version; clearTimeout(timer); teacher.length=1; more.hidden=true; status.textContent="";
+    if (selected) {teacher.add(selected); teacher.value=selected.value;}
     timer=setTimeout(()=>load(ticket),250);
   });
   void load(version);
@@ -199,13 +220,68 @@ function clubForm(parent, existing, complete) {
   const mode=field(form,"teacher_mode","Teacher support","select",{choices:[["choose","Choose a teacher"],["request","Request a teacher"]],value:"choose"});
   const picker=element("div",null,"flow"); form.append(picker);
   const teacher=teacherPicker(picker);
-  mode.addEventListener("change",()=>{picker.hidden=mode.value==="request"; teacher.required=!picker.hidden;});
-  action(form,existing?"Resubmit club":"Request club", data=>({
+  const teacherError=element("p",null,"feedback");
+  teacherError.id=teacher.id+"-error";
+  teacherError.dataset.tone="danger";
+  teacherError.setAttribute("role","status");
+  teacher.setAttribute("aria-describedby",teacherError.id);
+  teacher.closest(".field").append(teacherError);
+  teacher.required=false;
+  form.noValidate=true;
+  let previousTeacher="", selectionVersion=0;
+  function syncMode() {
+    picker.hidden=teacher.disabled=mode.value==="request";
+    teacher.setAttribute("aria-required",String(mode.value==="choose"));
+    teacher.removeAttribute("aria-invalid");
+    mode.removeAttribute("aria-invalid");
+    teacherError.textContent="";
+  }
+  syncMode();
+  teacher.addEventListener("change",()=>{
+    selectionVersion++;
+    previousTeacher=teacher.value;
+    if (teacher.value) mode.value="choose";
+    syncMode();
+  });
+  mode.addEventListener("change",async ()=>{
+    const version=++selectionVersion;
+    if (mode.value==="request") {
+      if (teacher.value) previousTeacher=teacher.value;
+      teacher.value="";
+    }
+    syncMode();
+    if (mode.value!=="choose" || teacher.value || !previousTeacher) return;
+    const candidate=previousTeacher;
+    try {
+      const {items}=await request("/workspace/teacher-options?"+new URLSearchParams({teacher_id:candidate}));
+      if (version!==selectionVersion) return;
+      const selected=items.find(option=>option.id===candidate);
+      if (!selected) {
+        Array.from(teacher.options).find(option=>option.value===candidate)?.remove();
+        previousTeacher="";
+        return;
+      }
+      if (!Array.from(teacher.options).some(option=>option.value===selected.id))
+        teacher.add(new Option(selected.full_name+" · "+selected.id.slice(0,8),selected.id));
+      teacher.value=selected.id;
+      syncMode();
+    } catch { /* An unverified selection must be chosen again. */ }
+  });
+  action(form,existing?"Resubmit club":"Request club", data=>{
+    if (!form.reportValidity()) return;
+    if (mode.value==="choose" && !teacher.value) {
+      teacherError.textContent="Choose a teacher, or request help from your School Admin.";
+      teacher.setAttribute("aria-invalid","true");
+      teacher.focus();
+      return;
+    }
+    return {
     url:existing?"/clubs/"+existing.club_id+"/resubmit":"/clubs",
     body:{name:data.name,description:data.description,category:data.category,teacher_account_id:mode.value==="choose"?data.teacher_account_id:null,request_teacher:mode.value==="request",...(appearance && {appearance})},
     confirm:mode.value==="request"?`Request “${data.name}” and ask the administrator to find a teacher?`:`Submit “${data.name}” with ${teacher.selectedOptions[0].text} as the invited teacher?`,replay:true,
     next:r=>pageURL("club",{club:r.id}),complete,
-  }));
+    };
+  });
   return form;
 }
 function clubLink(club, label = "View", style = "button button--secondary") {
@@ -267,10 +343,24 @@ function activityPreview(parent, row, options = {}) {
   const activityHeading = element("div",null,"contextual-heading");
   activityHeading.append(element("h3",row.title || "Untitled draft"));
   if (row.edit_revision_id || row.can_replace) {
-    const target = row.status === "CHANGES_REQUESTED"
+    let target = row.status === "CHANGES_REQUESTED"
       ? event => correctionModal(event.currentTarget,row)
       : pageURL("revision", {club:row.club_id,activity:row.activity_id,revision:row.edit_revision_id || row.revision_id,
                             edit:"1"});
+    if (options.refreshDrafts && row.status !== "CHANGES_REQUESTED") {
+      target=event=>{
+        if (row.edit_revision_id) {
+          openActivityDraft(event.currentTarget,{...row,revision_id:row.edit_revision_id},options.refreshDrafts);
+          return;
+        }
+        workspaceDialog(event.currentTarget,"Prepare a replacement",(content,signal,closer)=>{
+          activityForm(content,revisionURL(row)+"/replace",row.club_id,row,"replace",result=>{
+            if (signal.aborted) return;
+            void showCreatedDraft(content,signal,closer,row.club_id,result,options.refreshDrafts);
+          });
+        });
+      };
+    }
     activityHeading.append(pencil("Edit activity",target));
   }
   title.append(activityHeading);
@@ -291,8 +381,18 @@ function activityPreview(parent, row, options = {}) {
   meta.append(time);
   if (row.activity_date || options.showClub) title.append(meta);
   const actions = element("div",null,"actions");
+  const recovery = row.can_recover ? (content,signal,closer)=>{
+    const previous=element("section",null,"flow");
+    previous.append(element("h3","Previous published version"));
+    content.append(previous);
+    const base=revisionURL(row).split("/revisions/")[0];
+    previousVersion(previous,base,row.club_id,result=>{
+      if (signal.aborted) return;
+      void showCreatedDraft(content,signal,closer,row.club_id,result,options.refreshDrafts);
+    },signal);
+  } : undefined;
   const view = button(options.showClub ? "View more" : "View details",
-    event => publicationDialog(event.currentTarget,row,options.representative),"button button--quiet");
+    event => publicationDialog(event.currentTarget,row,options.representative,recovery),"button button--quiet");
   view.append(icon("right"));
   actions.append(view);
   if (pending && options.canReview) {
@@ -658,21 +758,19 @@ export async function clubPage(ctx) {
   title.textContent = data.name;
   const clubTitle = element("div",null,"contextual-heading");
   let identity = clubSymbol({...data,club_id:club});
-  const appearanceStatus = element("p",null,"feedback");
-  appearanceStatus.setAttribute("role","status");
-  appearanceStatus.dataset.tone="success";
+  const success = successFeedback("club-success-feedback");
+  const description = element("p",data.description || "This club has no description yet.","club-description");
   clubTitle.append(identity,title);
   if (data.can_add) {
-    const customize = pencil("Customize club appearance",event=>{
-      chooseClubAppearance(event.currentTarget,{...data,club_id:club},async (selection,key)=>{
-        await request("/clubs/"+club+"/appearance",{method:"PUT",
-          headers:{"Content-Type":"application/json","Idempotency-Key":key},body:JSON.stringify(selection)});
-        Object.assign(data,selection);
-        const updated=clubSymbol({...data,club_id:club});
-        identity.replaceWith(updated);
-        identity=updated;
-        appearanceStatus.textContent="Club appearance saved.";
-      });
+    const customize = pencil("Edit club",event=>{
+      editClubDialog(event.currentTarget,data,updated=>{
+        Object.assign(data,updated);
+        title.textContent=data.name;
+        description.textContent=data.description || "This club has no description yet.";
+        const symbol=clubSymbol({...data,club_id:club});
+        identity.replaceWith(symbol);
+        identity=symbol;
+      },()=>success.show("Changes saved"));
     });
     customize.setAttribute("aria-haspopup","dialog");
     clubTitle.append(customize);
@@ -681,9 +779,9 @@ export async function clubPage(ctx) {
     workspaceDialog(event.currentTarget,"Edit club details",content => clubForm(content,data));
   }));
   heading.append(clubTitle);
-  details.append(heading,appearanceStatus);
+  details.append(heading,success.region);
   if (data.status !== "ACTIVE") details.append(badge(data.status));
-  details.append(element("p",data.description || "This club has no description yet.","club-description"));
+  details.append(description);
   const reps = element("dl",null,"club-representatives");
   for (const [role,label] of [["STUDENT_REP","Student representative"],["TEACHER_REP","Teacher representative"]]) {
     const pair = element("div");
@@ -697,8 +795,31 @@ export async function clubPage(ctx) {
   feed.querySelector("h2").id = "club-activities-title";
   feed.setAttribute("aria-labelledby","club-activities-title");
   feed.tabIndex = 0;
-  if (data.can_add)
+  let refreshDrafts;
+  if (data.can_add) {
     heading.append(link("Add activity",pageURL("new-activity",{club}),"button button--primary"));
+    const feedHeading=element("div",null,"club-activities-heading");
+    const title=feed.querySelector("h2");
+    title.before(feedHeading);
+    const drafts=button("Drafts",event=>draftList(event.currentTarget,club,refreshDrafts));
+    drafts.setAttribute("aria-haspopup","dialog");
+    const count=element("span",null,"activity-count");
+    const setCount=value=>{
+      const label=countLabel(value,"draft");
+      count.hidden=label===null;
+      count.textContent=label===null ? "" : value;
+      drafts.setAttribute("aria-label",label===null ? "Drafts" : "Drafts · "+label);
+    };
+    setCount(data.draft_count);
+    drafts.append(count);
+    feedHeading.append(title,drafts);
+    refreshDrafts=async ()=>{
+      try {
+        const current=await request("/workspace/clubs/"+club+"/details?limit=1");
+        setCount(current.draft_count);
+      } catch { setCount(null); }
+    };
+  }
   if (data.can_review) {
     heading.append(button("Review activities",()=>{
       const target = feed.querySelector("[data-reviewable] form button") || feed;
@@ -706,7 +827,9 @@ export async function clubPage(ctx) {
       target.scrollIntoView({block:"nearest"});
     },"button button--primary"));
   }
-  paged(feed,data.activities,(p,row)=>activityPreview(p,row,{canReview:data.can_review,representative:data.represented}),"feed_after");
+  paged(feed,data.activities,(p,row)=>activityPreview(p,row,{
+    canReview:data.can_review,representative:data.represented,refreshDrafts,
+  }),"feed_after");
   const supports = abilities.request_teacher || abilities.invite;
   const actions = supports ? disclosure(details,"Club actions",data.status !== "ACTIVE") : null;
   if (actions) actions.classList.add("club-support-actions");

@@ -72,6 +72,7 @@ class ActivityRevision(Base):
     )
 
     edit_version: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
+    last_saved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     revision_number: Mapped[int] = mapped_column(
         nullable=False,

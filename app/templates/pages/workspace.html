@@ -24,6 +24,9 @@
 {% endif %}
 {% if page in ("clubs", "club") %}
 {% call dialog("club-appearance","Customize club appearance","Save appearance") %}<div id="club-appearance-content" class="flow"></div>{% endcall %}
+{% if page == "club" %}
+{% call dialog("edit-club","Edit club","Save changes") %}<div id="edit-club-content" class="flow"></div>{% endcall %}
+{% endif %}
 {% endif %}
 {% call dialog("confirm-operation","Confirm action","Confirm") %}<p id="confirmation-copy"></p>{% endcall %}
 {% endblock %}

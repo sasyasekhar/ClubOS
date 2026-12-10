@@ -1,5 +1,6 @@
 import { authFetch } from "../session.js";
 import { button, element, field, message } from "../core/workspace-ui.js";
+import { successFeedback } from "./success-feedback.js";
 
 export const profileImageURL = "/identity-images/profile/me";
 export const clubImageURL = id => "/identity-images/clubs/" + encodeURIComponent(id);
@@ -44,7 +45,7 @@ function refreshImage(url) {
   void previous?.then(src=>{if(src) URL.revokeObjectURL(src);});
 }
 
-export function identityImageEditor(parent, url, label, fallback) {
+export function identityImageEditor(parent, url, label, fallback, {deferred = false} = {}) {
   const form=element("form",null,"flow image-editor");
   form.setAttribute("aria-label",label+" editor");
   const picture=element("div",null,"identity-image-preview");
@@ -75,14 +76,28 @@ export function identityImageEditor(parent, url, label, fallback) {
   progress.hidden=true;
   const actions=element("div",null,"actions");
   const save=button("Save "+label.toLowerCase(),()=>void mutate("PUT"),"button button--primary");
-  const remove=button("Remove "+label.toLowerCase(),()=>void mutate("DELETE"));
+  const remove=button("Remove "+label.toLowerCase(),()=>{
+    if (!deferred) { void mutate("DELETE"); return; }
+    pending=undefined;
+    removeQueued=!removeQueued;
+    if (removeQueued) {
+      generation++;
+      preparing=false;
+      reset();
+      file.value="";
+    }
+    remove.textContent=(removeQueued ? "Keep " : "Remove ")+label.toLowerCase();
+    picture.hidden=removeQueued;
+    feedback(removeQueued ? label+" will be removed when you save." : "");
+  });
   remove.hidden=true;
   save.disabled=true;
-  actions.append(save,remove);
-  form.append(crop,progress,status,actions);
+  actions.append(...(deferred ? [] : [save]),remove);
+  const success=successFeedback();
+  form.append(crop,progress,status,actions,success.region);
   form.addEventListener("submit",event=>event.preventDefault());
   parent.append(form);
-  let bitmap, selected, pending, generation=0, busy=false;
+  let bitmap, selected, pending, generation=0, busy=false, removeQueued=false, preparing=false;
 
   function feedback(copy,tone) {
     status.textContent=copy;
@@ -110,12 +125,16 @@ export function identityImageEditor(parent, url, label, fallback) {
   }
   file.addEventListener("change",async ()=>{
     const ticket=++generation;
+    preparing=false;
+    removeQueued=false;
+    remove.textContent="Remove "+label.toLowerCase();
     reset();
     const image=file.files[0];
-    if (!image) return;
+    if (!image) return feedback("");
     if (!["image/jpeg","image/png"].includes(image.type)) return feedback("Choose a JPEG or PNG image.","danger");
     if (image.size>2*1024*1024) return feedback("Choose an image no larger than 2 MiB.","danger");
     feedback("Preparing crop preview…");
+    preparing=true;
     try {
       const decoded=await createImageBitmap(image);
       if (ticket!==generation) { decoded.close(); return; }
@@ -132,7 +151,7 @@ export function identityImageEditor(parent, url, label, fallback) {
       feedback("");
     } catch {
       if (ticket===generation) feedback("This image could not be opened.","danger");
-    }
+    } finally { if (ticket===generation) preparing=false; }
   });
   async function mutate(method) {
     if (busy || (method==="PUT" && !selected)) return;
@@ -157,9 +176,12 @@ export function identityImageEditor(parent, url, label, fallback) {
       file.value="";
       refreshImage(url);
       remove.hidden=method==="DELETE";
-      feedback(method==="PUT" ? label+" saved." : label+" removed.","success");
+      removeQueued=false;
+      feedback("");
+      if (!deferred) success.show(method==="PUT" ? label+" saved." : label+" removed.");
     } catch(error) {
       feedback(error.message || "The image could not be saved. Try again.","danger");
+      if (deferred) throw error;
     } finally {
       busy=false;
       progress.hidden=true;
@@ -168,5 +190,14 @@ export function identityImageEditor(parent, url, label, fallback) {
     }
   }
   void displayIdentityImage(picture,url).then(found=>{if (!busy) remove.hidden=!found;});
-  return () => { generation++; bitmap?.close(); };
+  const dispose = () => { generation++; bitmap?.close(); };
+  if (!deferred) return dispose;
+  return {
+    dispose,
+    dirty:()=>removeQueued || Boolean(file.files[0]),
+    validation:()=>preparing ? "Wait for the logo preview before saving." :
+      file.files[0] && !selected ? status.textContent : "",
+    save:()=>removeQueued ? mutate("DELETE") : selected ? mutate("PUT") : undefined,
+    updateFallback:replacement=>picture.firstElementChild.replaceWith(replacement),
+  };
 }

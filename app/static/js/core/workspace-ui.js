@@ -47,7 +47,10 @@ export function message(error) {
 }
 export async function request(url, options = {}) {
   const response = await authFetch(url, { signal:AbortSignal.timeout(15000), ...options });
-  if (!response.ok) throw Object.assign(new Error(), {status:response.status});
+  if (!response.ok) {
+    const payload = await response.json().catch(()=>null);
+    throw Object.assign(new Error(), {status:response.status, detail:payload?.detail});
+  }
   return response.status === 204 ? null : response.json();
 }
 export function paged(parent, data, render, cursor = "after") {
