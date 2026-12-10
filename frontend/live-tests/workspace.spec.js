@@ -181,7 +181,9 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   await page.locator(".row-link").first().click();
   await expect(page.locator("#workspace-notifications")).toHaveAccessibleName("Notifications");
   await expect(page.getByRole("heading",{name:"Pending review monitoring"})).toBeVisible();
+  await expect(page).not.toHaveURL(/notification=/);
   await confirmAction(page,"Confirm closure");
+  await expect(page.getByRole("heading",{name:"closed",exact:true})).toBeVisible();
   const download=page.waitForEvent("download");
   await page.getByRole("button",{name:"Download year export"}).click();
   expect((await download).suggestedFilename()).toMatch(/\.zip$/);
