@@ -86,18 +86,22 @@ def list_published_activities(db: Session, viewer: Account, limit: int = 20, *, 
     return [dict(row) for row in db.execute(query.limit(limit)).mappings()]
 
 
-def publication_detail(db, viewer, club_id, activity_id, revision_id):
+def publication_detail(db, viewer, club_id, activity_id, revision_id, attachments_after=None):
     query = _publications(publication_school(db, viewer)).where(
         Club.id == club_id, Activity.id == activity_id, ActivityRevision.id == revision_id,
     )
     row = db.execute(query.with_for_update(read=True, of=ActivityRevision)).mappings().one_or_none()
     if row is None:
         raise ActivityError(404, "Publication not found.")
-    attachments = db.execute(select(
+    files = select(
         ActivityAttachment.id, ActivityAttachment.file_name, ActivityAttachment.file_type,
     ).where(ActivityAttachment.revision_id == revision_id, ActivityAttachment.scan_passed_at.is_not(None))
-      .order_by(ActivityAttachment.id)).mappings()
-    return {**row, "attachments": {"items": [dict(file) for file in attachments]}}
+    if attachments_after:
+        files = files.where(ActivityAttachment.id > attachments_after)
+    limit = 20
+    attachments = db.execute(files.order_by(ActivityAttachment.id).limit(limit + 1)).mappings().all()
+    return {**row, "attachments": {"items": [dict(file) for file in attachments[:limit]],
+                                   "next_cursor": attachments[limit - 1].id if len(attachments) > limit else None}}
 
 
 def _cursor_key(after: str) -> tuple[date, UUID]:

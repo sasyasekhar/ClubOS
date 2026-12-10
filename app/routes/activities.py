@@ -109,11 +109,12 @@ def view_activity_revision(
 @router.get(REVISION_PATH + "/publication")
 def view_activity_publication(
     club_id: UUID, activity_id: UUID, revision_id: UUID, response: Response,
+    attachments_after: UUID | None = None,
     viewer: Account = Depends(require_account), db: Session = Depends(get_db),
 ):
     response.headers.update(PRIVATE_DOWNLOAD_HEADERS)
     try:
-        return publication_detail(db, viewer, club_id, activity_id, revision_id)
+        return publication_detail(db, viewer, club_id, activity_id, revision_id, attachments_after)
     except ActivityError as exc:
         raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_DOWNLOAD_HEADERS) from exc
 

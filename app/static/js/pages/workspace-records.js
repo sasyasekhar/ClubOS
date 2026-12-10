@@ -127,7 +127,14 @@ export async function revisionPage(ctx) {
   const data = await request(withCursor(withCursor(url,"attachments_after","attachments_after"),"reviews_after","reviews_after"));
   const detail = section(data.title || "Revision");
   record(detail,`Revision ${data.revision_number} · ${readable(data.status)}`,[data.description,data.activity_date,data.category].filter(Boolean).join("\n"));
-  if (!ctx.state) activityAttachments(detail,data.attachments.items,url);
+  if (!ctx.state) {
+    activityAttachments(detail,data.attachments.items,url);
+    if (data.attachments.next_cursor) {
+      const params=new URLSearchParams(location.search);
+      params.set("attachments_after",data.attachments.next_cursor);
+      detail.append(link("Next page of attachments",location.pathname+"?"+params,"button button--secondary"));
+    }
+  }
   else if (data.attachments.items.length) paged(section("Attachments"),data.attachments,(parent,file) => {
     const feedback = element("p"); feedback.setAttribute("role","status");
     parent.append(button(file.file_name,async () => {

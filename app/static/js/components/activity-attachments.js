@@ -14,6 +14,8 @@ async function fetchPreview(url, signal, options = {}) {
 }
 
 function openPreview(trigger, file, url) {
+  const parentDialog=trigger.closest("dialog");
+  const scrollPosition=parentDialog?.scrollTop;
   const dialog=element("dialog",null,"dialog attachment-viewer");
   const heading=element("h2",file.file_name);
   heading.id="attachment-preview-title";
@@ -22,7 +24,11 @@ function openPreview(trigger, file, url) {
   status.setAttribute("role","status");
   const body=element("div",null,"flow");
   const actions=element("div",null,"actions dialog-actions");
-  const close=button("Close",()=>closeDialog(dialog));
+  function dismiss() {
+    closeDialog(dialog);
+    if (parentDialog) parentDialog.scrollTop=scrollPosition;
+  }
+  const close=button("Close",dismiss);
   close.autofocus=true;
   const pdf=file.file_type==="application/pdf";
   const download=button(pdf ? "Download PDF" : "Download file",async ()=>{
@@ -42,7 +48,7 @@ function openPreview(trigger, file, url) {
   document.body.append(dialog);
   const controller=new AbortController();
   let object;
-  dialog.addEventListener("cancel",event=>{event.preventDefault(); closeDialog(dialog);});
+  dialog.addEventListener("cancel",event=>{event.preventDefault(); dismiss();});
   dialog.addEventListener("close",()=>{
     controller.abort();
     if (object) URL.revokeObjectURL(object);
@@ -122,6 +128,7 @@ export function activityAttachments(parent, files, revisionUrl, signal) {
     media.append(icon("forms"));
     const tile=button(null,event=>openPreview(event.currentTarget,file,url),"attachment-tile");
     tile.setAttribute("aria-haspopup","dialog");
+    tile.title=file.file_name;
     const details=element("span",null,"attachment-label");
     details.append(element("strong",file.file_name),element("small",file.file_type==="application/pdf" ? "PDF" : "Image"));
     tile.append(media,details,icon("right"));
