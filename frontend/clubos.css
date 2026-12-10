@@ -768,13 +768,14 @@
 .success-feedback-region { position: relative; }
 .club-success-feedback {
   position: absolute;
-  inset-inline-end: 1rem;
-  inset-block-end: 1rem;
-  max-inline-size: calc(100% - 2rem);
+  inset-inline-end: 0;
+  inset-block-start: 100%;
+  max-inline-size: 100%;
+  font-size: .875rem;
   z-index: 1;
   pointer-events: none;
 }
-.club-information:has(.club-success-feedback) { position: relative; }
+.club-information > .page-heading { position: relative; }
 .success-feedback {
   display: grid;
   grid-template-rows: 1fr;

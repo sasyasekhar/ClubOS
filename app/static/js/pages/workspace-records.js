@@ -778,8 +778,8 @@ export async function clubPage(ctx) {
   if (abilities.resubmit) clubTitle.append(pencil("Edit club details", event => {
     workspaceDialog(event.currentTarget,"Edit club details",content => clubForm(content,data));
   }));
-  heading.append(clubTitle);
-  details.append(heading,success.region);
+  heading.append(clubTitle,success.region);
+  details.append(heading);
   if (data.status !== "ACTIVE") details.append(badge(data.status));
   details.append(description);
   const reps = element("dl",null,"club-representatives");

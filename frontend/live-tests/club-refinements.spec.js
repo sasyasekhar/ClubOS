@@ -100,6 +100,9 @@ test("combined editor retains unsaved fields and announces a compact confirmed s
   await expect(notice).toHaveCSS("animation-name","none");
   await expect(notice.locator(".success-feedback-contents")).toHaveCSS("background-color","rgb(226, 237, 223)");
   expect(await notice.evaluate(node=>node.offsetWidth < node.closest(".club-information").clientWidth)).toBe(true);
+  const noticeBounds=await notice.boundingBox();
+  const descriptionBounds=await page.locator(".club-description").boundingBox();
+  expect(noticeBounds.y+noticeBounds.height).toBeLessThanOrEqual(descriptionBounds.y);
   await preview(page,browserName,"club-save-feedback");
   await expect(notice).toHaveCount(0,{timeout:5000});
   await page.reload();
