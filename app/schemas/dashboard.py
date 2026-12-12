@@ -82,6 +82,10 @@ class ActivityReviewHistoryEntry(BaseModel):
 
 
 class DashboardRevisionDetail(DashboardRevision):
+    current_publication_id: UUID | None = None
+    is_resubmission: bool = False
+    student_representative: str | None = None
+    previous_feedback: str | None = None
     correction_draft_id: UUID | None = None
     edit_version: int = 0
     description: str | None
@@ -108,3 +112,30 @@ class TeacherDashboard(MemberDashboard):
 
 
 Dashboard = Annotated[StudentDashboard | TeacherDashboard, Field(discriminator="role")]
+
+
+class TeacherPendingRevision(DashboardRevision):
+    current_publication_id: UUID | None
+    is_resubmission: bool
+
+
+class TeacherHistoryEntry(ActivityReviewHistoryEntry, ClubIdentity):
+    title: str | None
+    club_name: str
+    can_view_revision: bool
+
+
+class TeacherHistoryCursor(BaseModel):
+    reviewed_at: datetime
+    review_id: UUID
+
+
+class TeacherHistoryPage(BaseModel):
+    items: list[TeacherHistoryEntry]
+    next_cursor: TeacherHistoryCursor | None
+
+
+class TeacherWork(BaseModel):
+    pending_count: int
+    pending: DashboardPage[TeacherPendingRevision]
+    history: TeacherHistoryPage

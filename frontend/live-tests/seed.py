@@ -11,8 +11,8 @@ from sqlalchemy import select
 
 from app.config.database import SessionLocal
 from app.config.settings import settings
-from app.models import AcademicYear, AcademicYearClosureRequest, Activity, ActivityAttachment, ActivityRevision, ActivityReview, Account, Club, ClubMembership, School, SchoolAdmin
-from app.models.enums import AcademicYearStatus, AccountType, ActivityRevisionStatus, ActivityReviewDecision, ClubRole, ClubStatus, MembershipStatus, ReviewMode
+from app.models import AcademicYear, AcademicYearClosureRequest, Activity, ActivityAttachment, ActivityRevision, ActivityReview, Account, Club, ClubMembership, ImpersonationSession, School, SchoolAdmin
+from app.models.enums import AcademicYearStatus, AccountType, ActivityRevisionStatus, ActivityReviewDecision, ClubRole, ClubStatus, ImpersonationStatus, MembershipStatus, ReviewMode
 from app.security.password import hash_password
 from app.services.activity_attachments import attachment_object_key
 from app.services.storage import get_attachment_storage
@@ -37,6 +37,7 @@ def seed():
             fixtures[browser]["adaptive_many"] = seed_redesign(db,extra_clubs=22)
             fixtures[browser]["club_refinements"] = seed_club_refinements(db)
             fixtures[browser]["activity_preview"] = seed_activity_preview(db)
+            fixtures[browser]["teacher_workspace"] = seed_teacher_workspace(db)
     return fixtures
 
 
@@ -179,9 +180,10 @@ def seed_activity_preview(db):
     drawing.rectangle((40, 40, 680, 380), outline="#326340", width=4)
     drawing.text((80, 90), "Cedar Grove School – Field observations", fill="#326340")
     drawing.line([(80, 305), (210, 258), (340, 290), (470, 210), (610, 155)], fill="#326340", width=6)
-    for name, image_format, media_type in [
-        ("field-observations.png", "PNG", "image/png"),
-        ("survey-notes.pdf", "PDF", "application/pdf"),
+    for target, name, image_format, media_type in [
+        (revision, "field-observations.png", "PNG", "image/png"),
+        (revision, "survey-notes.pdf", "PDF", "application/pdf"),
+        (current, "published-observations.png", "PNG", "image/png"),
     ]:
         buffer = BytesIO()
         if image_format == "PDF":
@@ -190,11 +192,56 @@ def seed_activity_preview(db):
             picture.save(buffer, format=image_format)
         content = buffer.getvalue()
         attachment_id = uuid4()
-        key = attachment_object_key(revision.id, attachment_id)
+        key = attachment_object_key(target.id, attachment_id)
         storage.put(key, content, media_type)
-        db.add(ActivityAttachment(id=attachment_id, revision_id=revision.id, storage_key=key, file_name=name,
+        db.add(ActivityAttachment(id=attachment_id, revision_id=target.id, storage_key=key, file_name=name,
                                   file_type=media_type, idempotency_key=uuid4(), size_bytes=len(content),
                                   content_sha256=sha256(content).hexdigest(), scan_passed_at=datetime.now(timezone.utc)))
+    return data
+
+
+def seed_teacher_workspace(db):
+    data = seed_activity_preview(db)
+    club = db.get(Club, data["club"])
+    student, teacher, admin = (
+        db.scalars(select(Account).where(Account.username == data[key])).one()
+        for key in ("student", "teacher", "admin")
+    )
+    corrected = db.get(ActivityRevision, data["correction_revision"])
+    date_of_review = datetime(2026, 12, 3, 11, tzinfo=timezone.utc)
+    db.add(ActivityRevision(
+        activity_id=corrected.activity_id, revision_number=2, status=ActivityRevisionStatus.PENDING,
+        title=corrected.title, description="The updated map includes a legend and accessible paths.",
+        activity_date=corrected.activity_date, submitted_at=date_of_review,
+    ))
+    impersonation = ImpersonationSession(admin_account_id=admin.id, target_account_id=teacher.id,
+                                         status=ImpersonationStatus.ENDED, reason="Synthetic coverage for review history")
+    db.add(impersonation)
+    db.flush()
+    for i in range(10):
+        activity = Activity(club_id=club.id, created_by=student.id)
+        db.add(activity)
+        db.flush()
+        revision = ActivityRevision(activity_id=activity.id, revision_number=1, status=ActivityRevisionStatus.APPROVED,
+                                    title=f"Garden journal {i+1}", description="The team shared field notes.",
+                                    activity_date=date(2026, 11, 3+i), is_published=True)
+        db.add(revision)
+        db.flush()
+        db.add(ActivityReview(
+            revision_id=revision.id, actor_account_id=admin.id if i==9 else teacher.id,
+            review_mode=ReviewMode.IMPERSONATION if i==9 else ReviewMode.DIRECT,
+            represented_account_id=teacher.id if i==9 else None, impersonation_session_id=impersonation.id if i==9 else None,
+            decision=ActivityReviewDecision.APPROVED, reviewed_at=date_of_review-timedelta(hours=10-i),
+            comments="Thanks for recording the observations.",
+        ))
+    for name in ("Photography Club", "Library Club"):
+        invitation = Club(school_id=club.school_id, academic_year_id=club.academic_year_id, name=name, category="Creative arts",
+                          description="Students share their work and plan a school exhibition.", created_by=student.id,
+                          status=ClubStatus.PENDING, icon_key="palette", colour_key="terracotta")
+        db.add(invitation)
+        db.flush()
+        db.add(ClubMembership(club_id=invitation.id, account_id=teacher.id,
+                              role=ClubRole.TEACHER_REP, status=MembershipStatus.PENDING, start_date=date(2026, 12, 3)))
     return data
 
 

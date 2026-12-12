@@ -9,6 +9,11 @@ export function unreadCount() {
   return countRequest;
 }
 
+export function notificationCountChanged() {
+  countRequest=undefined;
+  document.dispatchEvent(new Event("clubos-notification-read"));
+}
+
 export function notificationLink(item) {
   const url = new URL(item.href, location.origin);
   url.searchParams.set(parameter,item.event_key);

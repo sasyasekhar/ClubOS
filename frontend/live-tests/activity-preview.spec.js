@@ -25,13 +25,15 @@ test("replacement cards depend on the viewer and attachments open inside ClubOS"
         await card.getByRole("button",{name:"View details"}).click();
         const original=page.getByRole("dialog",{name:expected});
         await expect(original.getByText(/Members counted 18 species/)).toBeVisible();
-        await expect(original.getByRole("heading",{name:"Attachments"})).toHaveCount(0);
+        await expect(original.getByRole("button",{name:/published-observations.png/})).toBeVisible();
         continue;
       }
       await expect(card.getByText("Update awaiting approval")).toBeVisible();
       if (role==="teacher") {
-        await expect(card.getByRole("button",{name:"Approve activity"})).toBeVisible();
-        await expect(card.getByRole("button",{name:"More actions"})).toBeVisible();
+        await card.getByRole("button",{name:"Review",exact:true}).click();
+        const review=page.getByRole("dialog",{name:expected});
+        await expect(review.getByRole("button",{name:"Approve activity"})).toBeVisible();
+        await expect(review.getByText("More actions",{exact:true})).toBeVisible();
         continue;
       }
       await card.getByRole("button",{name:"View details"}).click();
@@ -39,6 +41,29 @@ test("replacement cards depend on the viewer and attachments open inside ClubOS"
       const image=details.getByRole("button",{name:/field-observations.png/});
       await expect(image.locator("img")).toBeVisible();
       if (output) await page.screenshot({path:join(output,"activity-details.png"),animations:"disabled"});
+      const published=details.getByRole("button",{name:"Currently published version"});
+      await expect(published).toHaveAttribute("aria-expanded","false");
+      await published.press("Enter");
+      await expect(published).toHaveAttribute("aria-expanded","true");
+      const publishedDetail=details.locator(".published-version-detail");
+      await expect(publishedDetail.getByRole("heading",{name:"Campus bird count",exact:true})).toBeVisible();
+      await expect(publishedDetail.getByText(/Members counted 18 species/)).toBeVisible();
+      const currentAttachment=publishedDetail.getByRole("button",{name:/published-observations.png/});
+      await expect(currentAttachment.locator("img")).toBeVisible();
+      await currentAttachment.click();
+      const publishedViewer=page.getByRole("dialog",{name:"published-observations.png"});
+      await expect(publishedViewer.getByRole("img")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(currentAttachment).toBeFocused();
+      await published.scrollIntoViewIfNeeded();
+      if (output) await page.screenshot({path:join(output,"published-version-desktop.png"),animations:"disabled"});
+      await page.setViewportSize({width:390,height:844});
+      await published.scrollIntoViewIfNeeded();
+      if (output) await page.screenshot({path:join(output,"published-version-mobile.png"),animations:"disabled"});
+      await published.press("Space");
+      await expect(published).toHaveAttribute("aria-expanded","false");
+      await expect(currentAttachment).toBeHidden();
+      await page.setViewportSize({width:1440,height:1000});
       let downloads=0;
       page.on("download",()=>{downloads++;});
       await image.focus();

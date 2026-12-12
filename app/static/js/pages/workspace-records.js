@@ -1,3 +1,6 @@
+import { teacherReviewDialog } from "./teacher-work.js";
+import { invitationPanel } from "./teacher-invitations.js";
+import { teacherPicker } from "../components/teacher-picker.js";
 import { activityAttachments } from "../components/activity-attachments.js";
 import { closeDialog } from "../core/layout.js";
 import { chooseClubAppearance } from "../components/club-appearance.js";
@@ -176,39 +179,9 @@ export async function revisionPage(ctx) {
   }
 }
 
-export function teacherPicker(form) {
-  const search=field(form,"teacher-search","Find a teacher by name","search",{optional:true,max:100});
-  const teacher=field(form,"teacher_account_id","Teacher","select",{choices:[]});
-  const status=element("p"); status.setAttribute("role","status"); form.append(status);
-  let timer, version=0, cursor=null;
-  const more=button("More teachers",()=>load(version,cursor));
-  form.insertBefore(more,status); more.hidden=true;
-  async function load(ticket,after=null) {
-    more.disabled=true;
-    try {
-      const params=new URLSearchParams({q:search.value.trim()});
-      if (after) params.set("after",after);
-      const data=await request("/workspace/teacher-options?"+params);
-      if(ticket!==version) return;
-      for(const t of data.items) {
-        if (!Array.from(teacher.options).some(option=>option.value===t.id))
-          teacher.add(new Option(t.full_name+" · "+t.id.slice(0,8),t.id));
-      }
-      cursor=data.next_cursor; more.hidden=!cursor; status.textContent=data.items.length ? "Choose a teacher from the results." : "No teachers found.";
-    } catch(error) { if(ticket===version) status.textContent=message(error)+" Search again to retry."; }
-    finally { if(ticket===version) more.disabled=false; }
-  }
-  search.addEventListener("input",()=>{
-    const selected=teacher.value ? teacher.selectedOptions[0] : null;
-    const ticket=++version; clearTimeout(timer); teacher.length=1; more.hidden=true; status.textContent="";
-    if (selected) {teacher.add(selected); teacher.value=selected.value;}
-    timer=setTimeout(()=>load(ticket),250);
-  });
-  void load(version);
-  return teacher;
-}
 function clubForm(parent, existing, complete) {
   const form=formFor(parent,"Club request");
+  form.noValidate=true;
   const name = field(form,"name","Club name","text",{min:2,max:150,value:existing?.name});
   let appearance;
   if (!existing) {
@@ -227,68 +200,37 @@ function clubForm(parent, existing, complete) {
   }
   field(form,"description","Description (optional)","textarea",{optional:true,max:5000,value:existing?.description});
   field(form,"category","Club category","text",{min:2,max:100,value:existing?.category});
-  const mode=field(form,"teacher_mode","Teacher support","select",{choices:[["choose","Choose a teacher"],["request","Request a teacher"]],value:"choose"});
-  const picker=element("div",null,"flow"); form.append(picker);
-  const teacher=teacherPicker(picker);
-  const teacherError=element("p",null,"feedback");
-  teacherError.id=teacher.id+"-error";
-  teacherError.dataset.tone="danger";
-  teacherError.setAttribute("role","status");
-  teacher.setAttribute("aria-describedby",teacherError.id);
-  teacher.closest(".field").append(teacherError);
-  teacher.required=false;
-  form.noValidate=true;
-  let previousTeacher="", selectionVersion=0;
+  const mode=field(form,"teacher_mode","Teacher support","select",{optional:true, choices:[
+    ["choose","Choose a teacher"],["request","Request a teacher"],
+  ]});
+  const modeError=element("p",null,"feedback");
+  modeError.id=mode.id+"-error";
+  modeError.dataset.tone="danger";
+  modeError.setAttribute("role","status");
+  mode.setAttribute("aria-describedby",modeError.id);
+  mode.setAttribute("aria-required","true");
+  mode.closest(".field").append(modeError);
+  const picker=teacherPicker(form);
   function syncMode() {
-    picker.hidden=teacher.disabled=mode.value==="request";
-    teacher.setAttribute("aria-required",String(mode.value==="choose"));
-    teacher.removeAttribute("aria-invalid");
+    picker.setEnabled(mode.value==="choose");
     mode.removeAttribute("aria-invalid");
-    teacherError.textContent="";
+    modeError.textContent="";
   }
   syncMode();
-  teacher.addEventListener("change",()=>{
-    selectionVersion++;
-    previousTeacher=teacher.value;
-    if (teacher.value) mode.value="choose";
-    syncMode();
-  });
-  mode.addEventListener("change",async ()=>{
-    const version=++selectionVersion;
-    if (mode.value==="request") {
-      if (teacher.value) previousTeacher=teacher.value;
-      teacher.value="";
-    }
-    syncMode();
-    if (mode.value!=="choose" || teacher.value || !previousTeacher) return;
-    const candidate=previousTeacher;
-    try {
-      const {items}=await request("/workspace/teacher-options?"+new URLSearchParams({teacher_id:candidate}));
-      if (version!==selectionVersion) return;
-      const selected=items.find(option=>option.id===candidate);
-      if (!selected) {
-        Array.from(teacher.options).find(option=>option.value===candidate)?.remove();
-        previousTeacher="";
-        return;
-      }
-      if (!Array.from(teacher.options).some(option=>option.value===selected.id))
-        teacher.add(new Option(selected.full_name+" · "+selected.id.slice(0,8),selected.id));
-      teacher.value=selected.id;
-      syncMode();
-    } catch { /* An unverified selection must be chosen again. */ }
-  });
+  mode.addEventListener("change",syncMode);
   action(form,existing?"Resubmit club":"Request club", data=>{
-    if (!form.reportValidity()) return;
-    if (mode.value==="choose" && !teacher.value) {
-      teacherError.textContent="Choose a teacher, or request help from your School Admin.";
-      teacher.setAttribute("aria-invalid","true");
-      teacher.focus();
+    if (!mode.value) {
+      modeError.textContent="Choose how you want to find a teacher.";
+      mode.setAttribute("aria-invalid","true");
+      mode.focus();
       return;
     }
+    const teacher=mode.value==="choose" ? picker.requireSelection() : null;
+    if (mode.value==="choose" && !teacher) return;
     return {
     url:existing?"/clubs/"+existing.club_id+"/resubmit":"/clubs",
-    body:{name:data.name,description:data.description,category:data.category,teacher_account_id:mode.value==="choose"?data.teacher_account_id:null,request_teacher:mode.value==="request",...(appearance && {appearance})},
-    confirm:mode.value==="request"?`Request “${data.name}” and ask the administrator to find a teacher?`:`Submit “${data.name}” with ${teacher.selectedOptions[0].text} as the invited teacher?`,replay:true,
+    body:{name:data.name,description:data.description,category:data.category,teacher_account_id:teacher?.id ?? null,request_teacher:mode.value==="request",...(appearance && {appearance})},
+    confirm:teacher ? `Submit “${data.name}” with ${teacher.full_name} as the invited teacher?` : `Request “${data.name}” and ask the administrator to find a teacher?`,replay:true,
     next:r=>pageURL("club",{club:r.id}),complete,
     };
   });
@@ -403,21 +345,17 @@ function activityPreview(parent, row, options = {}) {
       void showCreatedDraft(content,signal,closer,row.club_id,result,options.refreshDrafts);
     },signal);
   } : undefined;
-  const view = button(options.showClub ? "View more" : "View details",
-    event => publicationDialog(event.currentTarget,row,Boolean(row.viewer_represents_club),recovery),"button button--quiet");
-  view.append(icon("right"));
-  actions.append(view);
   if (pending && options.canReview) {
-    const url = revisionURL(row) + "/review";
-    const form = formFor(actions,"Approve " + row.title);
-    action(form,"Approve activity",()=>({url,body:{decision:"APPROVED"},replay:true,
-      confirm:"Approve and publish “"+row.title+"”?"}));
-    actions.append(button("More actions", event => {
-      workspaceDialog(event.currentTarget,"Review " + row.title, content => {
-        review(content,url,row.title,"APPROVED",{},decision=>decision!=="APPROVED");
-      });
-    }));
-    card.dataset.reviewable = "";
+    const reviewButton=button("Review",event=>teacherReviewDialog(event.currentTarget,row,options.ctx,
+      (decision,copy)=>void options.reviewed(card,row,decision,copy)),"button button--secondary");
+    reviewButton.setAttribute("aria-haspopup","dialog");
+    actions.append(reviewButton);
+    card.dataset.reviewable="";
+  } else {
+    const view = button(options.showClub ? "View more" : "View details",
+      event => publicationDialog(event.currentTarget,row,Boolean(row.viewer_represents_club),recovery),"button button--quiet");
+    view.append(icon("right"));
+    actions.append(view);
   }
   card.append(heading);
   if (row.description) card.append(element("p",row.description,"activity-excerpt"));
@@ -535,7 +473,7 @@ function schoolDirectory(school, initial, adapt) {
   return results;
 }
 
-function adaptClubLayout(grid,left,school,results,cards) {
+function adaptClubLayout(grid,left,school,results,cards,pinActions=false) {
   const desktop=matchMedia("(min-width: 48rem)");
   const gap=16;
   if (!desktop.matches) {
@@ -551,7 +489,7 @@ function adaptClubLayout(grid,left,school,results,cards) {
   const cardSpace=Array.from(cards.children).reduce((height,card)=>height+card.getBoundingClientRect().height+gap,0);
   const naturalHeight=directoryChrome+results.scrollHeight;
   const threshold=grid.classList.contains("clubs-actions-below") ? -6 : 6;
-  const below=cardSpace>0 && naturalHeight+cardSpace>available+threshold;
+  const below=!pinActions && cardSpace>0 && naturalHeight+cardSpace>available+threshold;
   grid.classList.toggle("clubs-actions-below",below);
 
   const maxList=Math.max(132,Math.floor(available-directoryChrome-(below ? 0 : cardSpace)));
@@ -652,7 +590,7 @@ function clubAction(title,description,symbol,kind,open) {
 }
 
 async function memberClubs(ctx) {
-  const [own, schools, recent] = await Promise.all([
+  let [own, schools, recent] = await Promise.all([
     request("/workspace/school-clubs?own_only=true"),
     request(directoryQuery(query.get("q") || "",3)),
     request("/workspace/club-activity"),
@@ -664,38 +602,61 @@ async function memberClubs(ctx) {
     if (own.items.length===1 && !own.next_cursor) location.assign(pageURL("club",{club:own.items[0].id}));
     else showRepresentedClubs(event.currentTarget,own);
   },"button button--primary");
-  if (own.items.length!==1 || own.next_cursor) yours.setAttribute("aria-haspopup","dialog");
+  const syncOwn=()=> {
+    if (own.items.length!==1 || own.next_cursor) yours.setAttribute("aria-haspopup","dialog");
+    else yours.removeAttribute("aria-haspopup");
+  };
+  syncOwn();
   title.before(heading);
   heading.append(title,yours);
 
-  const grid=element("div",null,"clubs-overview");
+  const teacher=ctx.role==="TEACHER";
+  const grid=element("div",null,teacher ? "clubs-overview teacher-clubs" : "clubs-overview");
   const left=element("div",null,"flow clubs-activity-column");
   grid.append(left);
   root.append(grid);
-  const ownActivity=section("Your recent activities",left);
-  const count=countLabel(recent.own_count,"activity","activities");
-  if (count!==null) {
-    const heading=ownActivity.querySelector("h2");
-    heading.classList.add("has-activity-count");
-    heading.append(element("span",count,"activity-count"));
+  function renderRecent() {
+    left.replaceChildren();
+    const ownActivity=section("Your recent activities",left);
+    const count=countLabel(recent.own_count,"activity","activities");
+    if (count!==null) {
+      const heading=ownActivity.querySelector("h2");
+      heading.classList.add("has-activity-count");
+      heading.append(element("span",count,"activity-count"));
+    }
+    const otherActivity=section("Recent activities from other clubs",left);
+    paged(ownActivity,{items:recent.own},(p,row)=>activityPreview(p,row,{showClub:true,representative:true}));
+    paged(otherActivity,{items:recent.other},(p,row)=>activityPreview(p,row,{showClub:true}));
   }
-  const otherActivity=section("Recent activities from other clubs",left);
-  paged(ownActivity,{items:recent.own},(p,row)=>activityPreview(p,row,{showClub:true,representative:true}));
-  paged(otherActivity,{items:recent.other},(p,row)=>activityPreview(p,row,{showClub:true}));
-  const school=section("Your school clubs",grid);
+  renderRecent();
+  const right=teacher ? element("div",null,"flow teacher-clubs-column") : grid;
+  if (teacher) grid.append(right);
+  const school=section("Your school clubs",right);
   school.id="school-clubs-directory";
   const cards=element("div",null,"club-actions");
-  grid.append(cards);
+  right.append(cards);
   let frame;
   function schedule() {
     cancelAnimationFrame(frame);
-    frame=requestAnimationFrame(()=>adaptClubLayout(grid,left,school,results,cards));
+    frame=requestAnimationFrame(()=>adaptClubLayout(grid,left,school,results,cards,teacher));
   }
   const results=schoolDirectory(school,schools,schedule);
   const observer=new ResizeObserver(schedule);
   for (const target of [left,school,cards]) observer.observe(target);
   window.addEventListener("resize",schedule);
 
+  if (teacher) {
+    const invitations=section("Invitations",cards);
+    invitations.id="teacher-invitations";
+    await invitationPanel(invitations,async ()=>{
+      [own,recent]=await Promise.all([
+        request("/workspace/school-clubs?own_only=true"),request("/workspace/club-activity"),
+      ]);
+      syncOwn();
+      renderRecent();
+    });
+    if (query.get("view")==="invitations") invitations.scrollIntoView();
+  }
   if (query.get("view")==="explore") school.scrollIntoView();
   if (ctx.role!=="STUDENT") return;
   if (["requests","applications"].includes(query.get("view"))) {
@@ -791,7 +752,9 @@ export async function clubPage(ctx) {
   if (abilities.resubmit) clubTitle.append(pencil("Edit club details", event => {
     workspaceDialog(event.currentTarget,"Edit club details",content => clubForm(content,data));
   }));
-  heading.append(clubTitle,success.region);
+  const titleGroup=element("div",null,"club-title-group");
+  titleGroup.append(clubTitle,success.region);
+  heading.append(titleGroup);
   details.append(heading);
   if (data.status !== "ACTIVE") details.append(badge(data.status));
   details.append(description);
@@ -835,14 +798,31 @@ export async function clubPage(ctx) {
   }
   if (data.can_review) {
     heading.append(button("Review activities",()=>{
-      const target = feed.querySelector("[data-reviewable] form button") || feed;
+      const target = feed.querySelector("[data-reviewable] button") || feed;
       target.focus();
       target.scrollIntoView({block:"nearest"});
     },"button button--primary"));
   }
-  paged(feed,data.activities,(p,row)=>activityPreview(p,row,{
-    canReview:data.can_review,representative:data.represented,refreshDrafts,
-  }),"feed_after");
+  const options={canReview:data.can_review,representative:data.represented,refreshDrafts,ctx,
+    async reviewed(card,row,_decision,copy) {
+      card.removeAttribute("data-reviewable");
+      card.querySelector(".actions button")?.remove();
+      success.show(copy);
+      try {
+        const fresh=await request(withCursor("/workspace/clubs/"+club+"/details","feed_after"));
+        const next=fresh.activities.items.find(item=>item.activity_id===row.activity_id);
+        if (next) {
+          const replacement=element("div");
+          activityPreview(replacement,next,options);
+          card.replaceWith(replacement.firstElementChild);
+        } else card.remove();
+      } catch {
+        card.append(element("p","Review saved. Refresh to see the current activity.","feedback"));
+      }
+      feed.focus({preventScroll:true});
+    },
+  };
+  paged(feed,data.activities,(p,row)=>activityPreview(p,row,options),"feed_after");
   const supports = abilities.request_teacher || abilities.invite;
   const actions = supports ? disclosure(details,"Club actions",data.status !== "ACTIVE") : null;
   if (actions) actions.classList.add("club-support-actions");
@@ -853,10 +833,13 @@ export async function clubPage(ctx) {
   }
   if(abilities.invite) {
     const form=formFor(section("Teacher invitation",actions),"Choose teacher");
-    const teacher=teacherPicker(form);
-    action(form,"Invite teacher",values=>({url:"/clubs/"+club+"/"+abilities.invite,
-      body:{teacher_account_id:values.teacher_account_id},replay:true,
-      confirm:"Invite "+teacher.selectedOptions[0].text+" to represent "+data.name+"?"}));
+    const picker=teacherPicker(form);
+    action(form,"Invite teacher",()=>{
+      const teacher=picker.requireSelection();
+      if (teacher) return {url:"/clubs/"+club+"/"+abilities.invite,
+        body:{teacher_account_id:teacher.id},replay:true,
+        confirm:"Invite "+teacher.full_name+" to represent "+data.name+"?"};
+    });
   }
 }
 export async function applicationsPage(ctx) {
@@ -906,11 +889,13 @@ export async function teacherAssistancePage() {
     const item=record(parent,row.name,readable(row.status));
     if(row.status!=="PENDING") return;
     const form=formFor(item,"Assign teacher to "+row.name);
-    const teacher=teacherPicker(form);
-    action(form,"Send invitation",values=>({
-      url:"/clubs/"+row.club_id+"/teacher-assistance/"+row.id,
-      body:{teacher_account_id:values.teacher_account_id},replay:true,
-      confirm:"Invite "+teacher.selectedOptions[0].text+"? The teacher must accept before joining."}));
+    const picker=teacherPicker(form);
+    action(form,"Send invitation",()=>{
+      const teacher=picker.requireSelection();
+      if (teacher) return {url:"/clubs/"+row.club_id+"/teacher-assistance/"+row.id,
+        body:{teacher_account_id:teacher.id},replay:true,
+        confirm:"Invite "+teacher.full_name+"? The teacher must accept before joining."};
+    });
     const decline=formFor(item,"Decline assistance");
     action(decline,"Decline request",()=>({url:"/clubs/"+row.club_id+"/teacher-assistance/"+row.id,
       body:{decline:true},replay:true,confirm:"Decline this request for teacher assistance?"}));

@@ -1,9 +1,11 @@
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
 from app.models.enums import MembershipStatus
+from app.schemas.club import ClubIdentity
 
 
 class TeacherInvitationDecision(BaseModel):
@@ -30,4 +32,16 @@ class EligibleTeacher(BaseModel):
 
 class EligibleTeachersPage(BaseModel):
     items: list[EligibleTeacher]
+    next_cursor: UUID | None
+
+
+class TeacherInvitationDetails(PendingTeacherInvitation, ClubIdentity):
+    description: str | None
+    category: str
+    invited_at: datetime
+    student_name: str | None
+
+
+class TeacherInvitationPage(BaseModel):
+    items: list[TeacherInvitationDetails]
     next_cursor: UUID | None

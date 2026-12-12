@@ -2,7 +2,7 @@ from typing import TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import Select, false, or_, select, true
+from sqlalchemy import Select, case, false, func, or_, select, true, tuple_
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import aliased
 
@@ -13,6 +13,7 @@ from app.models.activity_attachment import ActivityAttachment
 from app.models.activity_review import ActivityReview
 from app.models.activity_revision import ActivityRevision
 from app.models.club import Club
+from app.models.school import School
 from app.models.club_membership import ClubMembership
 from app.models.enums import AcademicYearStatus, AccountType, ActivityRevisionStatus, ClubRole, ClubStatus, MembershipStatus
 from app.models.representative_application import RepresentativeApplication
@@ -29,10 +30,16 @@ from app.schemas.dashboard import (
     RevisionDetailQuery,
     StudentDashboard,
     TeacherDashboard,
+    TeacherHistoryCursor,
+    TeacherHistoryEntry,
+    TeacherHistoryPage,
+    TeacherPendingRevision,
+    TeacherWork,
 )
 from app.schemas.teacher_invitation import PendingTeacherInvitation
 from app.services.activity_drafts import ActivityError
-from app.services.activity_feed_selection import visible_revision_id
+from app.services.academic_year_write_guard import expired_completion_window
+from app.services.activity_feed_selection import current_publication_id, visible_revision_id
 from app.services.activity_publications import list_published_activities
 from app.services.representative_applications import list_student_representative_applications
 from app.services.teacher_invitation import list_teacher_invitations
@@ -166,6 +173,64 @@ def get_dashboard(db: Session, viewer: Account, query: DashboardQuery) -> Dashbo
     )
 
 
+def _correction_source():
+    prior = aliased(ActivityRevision)
+    return select(prior.id).where(
+        prior.activity_id == ActivityRevision.activity_id,
+        prior.revision_number == ActivityRevision.revision_number - 1,
+        prior.status == ActivityRevisionStatus.CHANGES_REQUESTED,
+    ).correlate(ActivityRevision)
+
+
+def get_teacher_work(
+    db: Session, viewer: Account, pending_after: UUID | None, history_after: TeacherHistoryCursor | None,
+) -> TeacherWork:
+    if viewer.account_type != AccountType.TEACHER:
+        raise ActivityError(403, "Permission denied.")
+    role = _viewer_role(viewer)
+    scopes = (
+        AcademicYear.status == AcademicYearStatus.ACTIVE,
+        ~expired_completion_window(AcademicYear.id),
+        select(School.id).where(School.id == viewer.school_id, School.is_active).exists(),
+        ActivityRevision.status == ActivityRevisionStatus.PENDING,
+        ActivityRevision.id == visible_revision_id(true(), false()),
+    )
+    pending = _club_revisions(viewer, role, *REVISION_FIELDS,
+                              current_publication_id().label("current_publication_id"),
+                              _correction_source().exists().label("is_resubmission")).where(*scopes)
+    count = db.scalar(_club_revisions(viewer, role, func.count()).where(*scopes))
+
+    # Decisions remain attributable to their actor after a membership ends.
+    # Revision content still requires the same current access as revision details.
+    can_view = (Club.status == ClubStatus.ACTIVE) & select(ClubMembership.id).where(
+        *_own_membership(viewer, role), ClubMembership.status == MembershipStatus.ACTIVE,
+    ).correlate(Club).exists()
+    history = (
+        select(*REVIEW_FIELDS, Club.name.label("club_name"), Club.icon_key, Club.colour_key,
+               can_view.label("can_view_revision"), case((can_view, ActivityRevision.title)).label("title"))
+        .select_from(ActivityReview)
+        .join(ActivityRevision, ActivityRevision.id == ActivityReview.revision_id)
+        .join(Activity, Activity.id == ActivityRevision.activity_id)
+        .join(Club, Club.id == Activity.club_id)
+        .where(Club.school_id == viewer.school_id, or_(
+            ActivityReview.actor_account_id == viewer.id, ActivityReview.represented_account_id == viewer.id,
+        ))
+    )
+    # Automatic deadline rejections have their own record and no teacher actor.
+    if history_after is not None:
+        history = history.where(tuple_(ActivityReview.reviewed_at, ActivityReview.id) < tuple_(
+            history_after.reviewed_at, history_after.review_id,
+        ))
+    rows = db.execute(history.order_by(ActivityReview.reviewed_at.desc(), ActivityReview.id.desc()).limit(11)).mappings().all()
+    return TeacherWork(
+        pending_count=count, pending=_page(db, pending, Activity.id, TeacherPendingRevision, 10, pending_after),
+        history=TeacherHistoryPage(
+            items=[TeacherHistoryEntry.model_validate(row) for row in rows[:10]],
+            next_cursor=TeacherHistoryCursor.model_validate(rows[9]) if len(rows) > 10 else None,
+        ),
+    )
+
+
 def get_dashboard_club(db: Session, viewer: Account, club_id: UUID) -> DashboardClub:
     role = _viewer_role(viewer)
     membership = select(ClubMembership.id).where(*_own_membership(viewer, role))
@@ -239,5 +304,21 @@ def get_dashboard_revision(
             ActivityRevision.status == ActivityRevisionStatus.DRAFT,
             AcademicYear.status == AcademicYearStatus.ACTIVE,
         ))
-    return DashboardRevisionDetail(**revision, attachments=attachments, reviews=reviews,
+    teacher_context = {}
+    if viewer.account_type == AccountType.TEACHER and revision.status == ActivityRevisionStatus.PENDING:
+        source = _correction_source().correlate(ActivityRevision)
+        context = db.execute(select(
+            current_publication_id().label("current_publication_id"),
+            source.exists().label("is_resubmission"),
+            select(ActivityReview.comments).where(ActivityReview.revision_id == source.scalar_subquery())
+            .correlate(ActivityRevision).order_by(ActivityReview.reviewed_at.desc(), ActivityReview.id.desc())
+            .limit(1).scalar_subquery().label("previous_feedback"),
+            select(Account.full_name).join(ClubMembership, ClubMembership.account_id == Account.id).where(
+                ClubMembership.club_id == Activity.club_id, ClubMembership.role == ClubRole.STUDENT_REP,
+                ClubMembership.status == MembershipStatus.ACTIVE, Account.school_id == viewer.school_id,
+                Account.account_type == AccountType.STUDENT, Account.is_active,
+            ).correlate(Activity).scalar_subquery().label("student_representative"),
+        ).select_from(ActivityRevision).join(Activity).where(ActivityRevision.id == revision_id)).mappings().one()
+        teacher_context = dict(context)
+    return DashboardRevisionDetail(**revision, **teacher_context, attachments=attachments, reviews=reviews,
                                    correction_draft_id=correction_draft_id)

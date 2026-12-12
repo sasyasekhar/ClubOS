@@ -116,8 +116,9 @@ export function action(form, label, prepare) {
     event.preventDefault();
     if (busy) return;
     busy = true;
+    let operation;
     try {
-      const operation = pending || prepare(Object.fromEntries(new FormData(form)), form);
+      operation = pending || prepare(Object.fromEntries(new FormData(form)), form);
       if (!operation || !form.reportValidity()) return;
       if (!pending && operation.confirm && !(await ask(operation.confirm,label,submit))) return;
       pending = operation;
@@ -139,7 +140,7 @@ export function action(form, label, prepare) {
       }
     } catch (error) {
       const uncertain = !error.status || error.status >= 500;
-      result.textContent = message(error);
+      result.textContent = operation?.errorMessage?.(error) || message(error);
       if (!uncertain) pending = undefined;
       else {
         for (const control of form.elements) if (control !== submit) control.disabled = true;

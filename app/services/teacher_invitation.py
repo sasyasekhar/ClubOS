@@ -3,7 +3,7 @@ import logging
 from datetime import date
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -34,7 +34,9 @@ def check_teacher(teacher: Account):
         raise ClubRequestError(403, "Permission denied.")
 
 
-def list_teacher_invitations(db: Session, teacher: Account, *, limit: int | None = None, after: UUID | None = None):
+def list_teacher_invitations(
+    db: Session, teacher: Account, *, limit: int | None = None, after: UUID | None = None, details: bool = False,
+):
     check_teacher(teacher)
 
     query = (
@@ -55,6 +57,22 @@ def list_teacher_invitations(db: Session, teacher: Account, *, limit: int | None
         query = query.where(ClubMembership.id > after)
     if limit is not None:
         query = query.order_by(ClubMembership.id).limit(limit)
+    if details:
+        from app.services.representative_applications import _selected_applicant_query
+        active_student = select(ClubMembership.account_id).where(
+            ClubMembership.club_id == Club.id,
+            ClubMembership.role == ClubRole.STUDENT_REP,
+            ClubMembership.status == MembershipStatus.ACTIVE,
+        ).correlate(Club).scalar_subquery()
+        applicant = _selected_applicant_query(Club.school_id, Club.id).correlate(Club).scalar_subquery()
+        student = select(Account.full_name).where(
+            Account.id == func.coalesce(active_student, applicant, case((
+                (Club.status == ClubStatus.PENDING) & Club.rolled_over_from_club_id.is_(None), Club.created_by,
+            ))),
+            Account.school_id == teacher.school_id, Account.account_type == AccountType.STUDENT,
+            Account.is_active,
+        ).correlate(Club).scalar_subquery()
+        query = query.add_columns(student)
     rows = db.execute(query).all()
 
     return [
@@ -62,8 +80,16 @@ def list_teacher_invitations(db: Session, teacher: Account, *, limit: int | None
             "membership_id": membership.id,
             "club_id": club.id,
             "club_name": club.name,
+            **({
+                "description": club.description,
+                "category": club.category,
+                "icon_key": club.icon_key,
+                "colour_key": club.colour_key,
+                "invited_at": membership.created_at,
+                "student_name": extra[0],
+            } if details else {}),
         }
-        for membership, club in rows
+        for membership, club, *extra in rows
     ]
 
 

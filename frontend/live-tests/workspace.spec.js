@@ -10,6 +10,67 @@ async function login(page, fixture, role) {
 }
 const dataFor = name => JSON.parse(process.env.CLUBOS_BROWSER_FIXTURES)[name];
 
+async function checkPersistentHeader(page, route) {
+  await page.goto(route);
+  await expect(page.locator("#loading")).toBeHidden();
+  const header = page.locator("[data-persistent-header]");
+  const initial = await header.boundingBox();
+  expect(initial.y).toBeCloseTo(0);
+  // Some pages have too little content to scroll. Extend just the test's content area.
+  await page.locator("main").evaluate(main => {
+    if (document.documentElement.scrollHeight < innerHeight + 180) main.style.minHeight = "160vh";
+    window.scrollTo(0, 160);
+  });
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(await header.boundingBox()).toEqual(initial);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width);
+}
+
+test("workspace keeps both navigation layouts fixed and clears bars on focus", async ({page,browserName}) => {
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await login(page,dataFor(browserName),"student");
+  for (const width of [1440, 820, 390]) {
+    await page.setViewportSize({width, height:450});
+    for (const route of ["/app", "/app/clubs", "/app/approvals", "/app/history", "/app/notifications", "/app/settings"]) {
+      await checkPersistentHeader(page, route);
+      await expect(page.locator(".workspace-header")).toHaveCSS("background-color", "rgb(255, 249, 238)");
+      if (width >= 1024) expect((await page.locator(".side-rail").boundingBox()).y).toBeCloseTo(0);
+      else {
+        const nav = await page.locator(".mobile-destinations").boundingBox();
+        expect(nav.y + nav.height).toBeCloseTo(450);
+      }
+    }
+  }
+
+  // Place a real settings field behind each bar and focus it without browser autoscrolling.
+  const field = page.getByLabel("Confirm your password");
+  await page.locator("main").evaluate(main => { main.style.paddingBottom = "100vh"; });
+  for (const position of ["header", "bottom navigation"]) {
+    const placement = await field.evaluate((input, position) => {
+      input.blur();
+      const navTop = document.querySelector(".mobile-destinations").getBoundingClientRect().top;
+      const obscuredTop = position === "header" ? 12 : navTop + 6;
+      window.scrollBy(0, input.getBoundingClientRect().top - obscuredTop);
+      const topBeforeFocus = input.getBoundingClientRect().top;
+      input.focus({preventScroll:true});
+      return {topBeforeFocus, obscuredTop};
+    }, position);
+    expect(Math.abs(placement.topBeforeFocus - placement.obscuredTop)).toBeLessThan(2);
+    await expect(field).toBeFocused();
+    await expect.poll(() => field.evaluate(input => {
+      const bounds = input.getBoundingClientRect();
+      const headerBottom = document.querySelector(".workspace-header").getBoundingClientRect().bottom;
+      const navTop = document.querySelector(".mobile-destinations").getBoundingClientRect().top;
+      return bounds.top >= headerBottom && bounds.bottom <= navTop;
+    })).toBe(true);
+  }
+  await page.locator("#identity summary").click();
+  await expect(page.getByRole("button", {name:"Sign out"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("#workspace-notifications").click();
+  await expect(page.getByRole("heading", {name:"Inbox"})).toBeVisible();
+});
+
 test("student submits a draft without category or attachments and a teacher publishes it",async ({page,browser,browserName,baseURL})=>{
   const data=dataFor(browserName);
   await login(page,data,"student");
@@ -201,9 +262,8 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   await year.getByLabel("End date").fill("2027-12-31");
   await confirmAction(page,"Create academic year",year);
   const designation=page.getByRole("form",{name:"Designate closure teacher"});
-  await designation.getByLabel("Find a teacher by name").fill("Test teacher");
-  await expect(designation.getByLabel("Teacher",{exact:true}).locator("option")).toHaveCount(2);
-  await designation.getByLabel("Teacher",{exact:true}).selectOption({index:1});
+  await designation.getByRole("combobox",{name:"Teacher",exact:true}).fill("Test teacher");
+  await designation.getByRole("option",{name:"Test teacher",exact:true}).click();
   await confirmAction(page,"Designate teacher",designation);
   await page.locator(".record").filter({has:page.getByRole("heading",{name:"Next school year"})}).getByRole("link",{name:"Manage year"}).click();
   await confirmAction(page,"Carry club forward");
@@ -222,16 +282,17 @@ test("admin closes, exports, archives and rolls a club through fresh representat
   await expect(student).not.toHaveURL(/notification=/);
   await student.getByRole("link",{name:"View club"}).click();
   const invite=student.getByRole("form",{name:"Choose teacher"});
-  await invite.getByLabel("Find a teacher by name").fill("Test teacher");
-  await expect(invite.getByLabel("Teacher",{exact:true}).locator("option")).toHaveCount(2);
-  await invite.getByLabel("Teacher",{exact:true}).selectOption({index:1});
+  await invite.getByRole("combobox",{name:"Teacher",exact:true}).fill("Test teacher");
+  await invite.getByRole("option",{name:"Test teacher",exact:true}).click();
   await confirmAction(student,"Invite teacher",invite);
   const teacher=await browser.newPage({baseURL});
   await login(teacher,data,"teacher");
   await teacher.goto("/app/notifications");
   await teacher.locator(".row-link").first().click();
-  await teacher.getByLabel("Response",{exact:true}).selectOption("ACCEPT");
-  await confirmAction(teacher,"Respond to invitation");
+  await teacher.getByRole("button",{name:"View invitation"}).click();
+  await teacher.getByRole("dialog",{name:"Test Nature Club"}).getByRole("button",{name:"Accept",exact:true}).click();
+  await teacher.getByRole("dialog",{name:"Confirm action"}).getByRole("button",{name:"Accept",exact:true}).click();
+  await expect(teacher.getByText("Invitation accepted",{exact:true})).toBeVisible();
   await page.goto("/app/clubs");
   const pending=page.locator(".record").filter({has:page.getByLabel("Decision")});
   await pending.getByLabel("Decision").selectOption("APPROVED");

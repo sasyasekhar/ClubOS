@@ -1,3 +1,5 @@
+import { teacherActivities } from "./teacher-work.js";
+import { teacherPicker } from "../components/teacher-picker.js";
 import { acknowledgeOpenedNotification, unreadCount } from "../components/notification-receipts.js";
 import { displayIdentityImage, profileImageURL } from "../components/identity-image.js";
 import { icon } from "../components/workspace-cards.js";
@@ -10,7 +12,7 @@ import { manageYear } from "./year-management.js";
 import { authFetch, signOut } from "../session.js";
 import { mountAccountSearch } from "../components/account-search.js";
 import { action, button, byId, element, field, formFor, isCount, link, message, paged, pageURL, query, readable, record, request, section } from "../core/workspace-ui.js";
-import { teacherAssistancePage, applicationsPage, clubPage, clubsPage, identifier, invitationsPage, publication, revisionPage, revisionRow, teacherPicker, withCursor } from "./workspace-records.js";
+import { teacherAssistancePage, applicationsPage, clubPage, clubsPage, identifier, invitationsPage, publication, revisionPage, revisionRow, withCursor } from "./workspace-records.js";
 
 const root = document.querySelector(".live-workspace");
 const page = root.dataset.page;
@@ -24,10 +26,10 @@ const contexts = {
 function destinations(ctx) {
   if(ctx.role==="PLATFORM_OWNER") return ["overview"];
   if(ctx.role==="STUDENT" && !ctx.state) return ["overview","clubs","approvals","history"];
+  if(ctx.role==="TEACHER") return ["overview","activities","clubs","history"];
   if(ctx.state) return ["overview","clubs","activities","published"];
   const items = {
     SCHOOL_ADMIN:["overview","clubs","published","applications","teacher-assistance","years","history","notifications","impersonation"],
-    TEACHER:["overview","activities","clubs","published","invitations","history","notifications"],
   };
   return items[ctx.role] || ["overview"];
 }
@@ -38,14 +40,14 @@ function navLink(key, ctx) {
   a.append(icon(symbol),element("span",label,"rail-label"));
   const alias=ctx.role==="STUDENT" && !ctx.state
     ? {activities:"approvals",revision:"approvals","new-activity":"approvals",club:"clubs",applications:"clubs",published:"overview"}
-    : {revision:"activities","new-activity":"activities",club:"clubs"};
+    : {revision:"activities","new-activity":"activities",club:"clubs",invitations:"clubs"};
   if(key===(alias[page] || page)) a.setAttribute("aria-current","page");
   return a;
 }
 function navigation(ctx) {
   const destinationsForRole=destinations(ctx);
   const items=destinationsForRole.filter(key=>key!=="notifications");
-  if(destinationsForRole.includes("notifications") || (ctx.role==="STUDENT" && !ctx.state)) {
+  if(destinationsForRole.includes("notifications") || (["STUDENT","TEACHER"].includes(ctx.role) && !ctx.state)) {
     const bell=navLink("notifications",ctx);
     bell.id="workspace-notifications";
     bell.className="button button--quiet icon-button";
@@ -53,7 +55,7 @@ function navigation(ctx) {
     byId("identity").prepend(bell);
   }
   const mobile=document.querySelector(".mobile-destinations"), more=byId("more-links");
-  const useMore=(ctx.role!=="STUDENT" || ctx.state) && items.length>3;
+  const useMore=(ctx.role!=="TEACHER" && (ctx.role!=="STUDENT" || ctx.state)) && items.length>3;
   byId("desktop-destinations").replaceChildren(...items.map(key=>navLink(key,ctx)));
   mobile.replaceChildren(...(useMore?items.slice(0,3):items).map(key=>navLink(key,ctx)));
   more.replaceChildren(...(useMore?items.slice(3):[]).map(key=>navLink(key,ctx)));
@@ -104,7 +106,7 @@ function banner(ctx) {
   function tick() {
     const remaining=Math.max(0,Math.ceil((deadline-performance.now())/1000));
     byId("remaining").textContent=Math.floor(remaining/60)+":"+String(remaining%60).padStart(2,"0")+" remaining";
-    if(!remaining) location.replace("/app");
+    if(!remaining) location.replace("/app?impersonation=expired");
   }
   tick(); setInterval(tick,1000);
   byId("end-session").onclick=async event=>{
@@ -157,11 +159,20 @@ async function yearsPage() {
   });
   const existing=await request("/academic-years/closure-teacher");
   const designate=section("Closure teacher");
-  if(existing.teacher_account_id) designate.append(element("p","Designated account · "+existing.teacher_account_id));
+  if (existing.teacher_account_id) {
+    const current=element("p","A closure teacher is designated.");
+    designate.append(current);
+    void request("/workspace/teacher-options?"+new URLSearchParams({teacher_id:existing.teacher_account_id}))
+      .then(({items})=>{ if (items[0]) current.textContent="Designated teacher · "+items[0].full_name; })
+      .catch(()=>{});
+  }
   const designation=formFor(designate,"Designate closure teacher");
-  const teacher=teacherPicker(designation);
-  action(designation,"Designate teacher",values=>({url:"/academic-years/closure-teacher",method:"PUT",body:{teacher_account_id:values.teacher_account_id},
-    confirm:"Designate "+teacher.selectedOptions[0].text+" to request academic year closure?"}));
+  const picker=teacherPicker(designation);
+  action(designation,"Designate teacher",()=>{
+    const teacher=picker.requireSelection();
+    if (teacher) return {url:"/academic-years/closure-teacher",method:"PUT",body:{teacher_account_id:teacher.id},
+      confirm:"Designate "+teacher.full_name+" to request academic year closure?"};
+  });
   if(years.some(year=>year.status==="ACTIVE")) return;
   const form=formFor(section("Create academic year"),"New academic year");
   field(form,"name","Year name","text",{max:50});field(form,"start_date","Start date","date");field(form,"end_date","End date","date");
@@ -199,6 +210,7 @@ async function render(ctx) {
   if(!ctx.state) allowed.push("settings");
   if(ctx.role==="STUDENT") allowed.push("applications","activities","published");
   if(ctx.role==="STUDENT" && !ctx.state) allowed.push("new-activity","notifications");
+  if(ctx.role==="TEACHER" && !ctx.state) allowed.push("notifications","invitations","published");
   if(!allowed.includes(({revision:"activities",club:"clubs"}[page] || page))) throw Object.assign(new Error(),{status:403});
   switch(page) {
     case "settings": return accountSettings();
@@ -209,6 +221,7 @@ async function render(ctx) {
     case "new-activity": return newActivity();
     case "approvals": return approvalsPage();
     case "activities":
+      if(ctx.role==="TEACHER") return teacherActivities(ctx);
       if(ctx.role==="STUDENT" && !ctx.state) {
         const summary=await request("/workspace/summary");
         const actions=element("div",null,"actions");
@@ -222,7 +235,12 @@ async function render(ctx) {
     case "revision": return revisionPage(ctx);
     case "applications": return applicationsPage(ctx);
     case "teacher-assistance": return teacherAssistancePage();
-    case "invitations": return invitationsPage();
+    case "invitations":
+      if (ctx.role==="TEACHER" && !ctx.state) {
+        location.replace(pageURL("clubs",{...Object.fromEntries(query),view:"invitations"}));
+        return;
+      }
+      return invitationsPage();
     case "published": return publications("Current publications",ctx.state?ctx.prefix+"/published-activities/page":"/activities/published/page",!ctx.state);
     case "years": return yearsPage();
     case "history":
@@ -243,7 +261,8 @@ async function start() {
     const state=data.impersonation?.active ? data.impersonation : null;
     const ctx={...data,actualRole:data.role,role:state?.represented_role || data.role,state,prefix:state?"/admin/impersonation":""};
     navigation(ctx); identity(ctx); banner(ctx); void notificationBadge(); await render(ctx);
-    if (!ctx.state) {
+    if (query.get("impersonation")==="expired") status.textContent="The impersonation session ended. Any open review was closed.";
+    if (!ctx.state && page!=="invitations") {
       void acknowledgeOpenedNotification().catch(error=>{
         status.textContent="Could not mark the notification as read. "+message(error);
       });

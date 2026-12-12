@@ -5,10 +5,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 from sqlalchemy.orm import Session
 
 from app.config.database import get_db
-from app.routes.activities import ATTACHMENTS_PATH, REVISION_PATH, attachment_download_response
+from app.models.enums import AccountType
+from app.routes.activities import ATTACHMENTS_PATH, REVISION_PATH, attachment_download_response, attachment_preview_response
 from app.routes.auth import PRIVATE_HEADERS, require_auth_context, require_impersonation_write_context
+from app.routes.workspace import teacher_history_cursor
 from app.schemas.activity import ActivityReviewResponse, PublishedActivity
-from app.schemas.dashboard import Dashboard, DashboardClub, DashboardQuery, DashboardRevisionDetail, RevisionDetailQuery
+from app.schemas.dashboard import Dashboard, DashboardClub, DashboardQuery, DashboardRevisionDetail, RevisionDetailQuery, TeacherHistoryCursor, TeacherWork
 from app.schemas.impersonation import (
     AccountSearch,
     EligibleAccountPage,
@@ -19,7 +21,7 @@ from app.schemas.impersonation import (
 )
 from app.services.activity_attachments import load_activity_attachment
 from app.services.activity_review import review_impersonated_activity
-from app.services.dashboard import authorized_dashboard_revision, get_dashboard, get_dashboard_club, get_dashboard_revision
+from app.services.dashboard import authorized_dashboard_revision, get_dashboard, get_dashboard_club, get_dashboard_revision, get_teacher_work
 from app.schemas.academic_year_history import HistoricalActivityPage
 from app.services.activity_publications import current_publication_page
 from app.services.impersonation import (
@@ -219,3 +221,38 @@ def review_as_impersonated_teacher(
         )
     except ImpersonationError as exc:
         raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+
+
+@router.get("/teacher-activities")
+def view_impersonated_teacher_activities(
+    response: Response, pending_after: UUID | None = None,
+    history_after: TeacherHistoryCursor | None = Depends(teacher_history_cursor),
+    context: AuthenticationContext = Depends(require_auth_context), db: Session = Depends(get_db),
+) -> TeacherWork:
+    response.headers.update(PRIVATE_HEADERS)
+    try:
+        with audited_impersonated_read(db, context, action="IMPERSONATION_DASHBOARD_VIEWED", entity_type="account",
+                                      entity_id=context.effective_account.id) as viewer:
+            return get_teacher_work(db, viewer, pending_after, history_after)
+    except ImpersonationError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+
+
+@router.get("/clubs" + ATTACHMENTS_PATH + "/{attachment_id}/preview", response_class=Response)
+def preview_impersonated_attachment(
+    club_id: UUID, activity_id: UUID, revision_id: UUID, attachment_id: UUID,
+    page: int = Query(default=1, ge=1, le=100000), thumbnail: bool = False,
+    context: AuthenticationContext = Depends(require_auth_context), db: Session = Depends(get_db),
+    storage: AttachmentStorage = Depends(get_attachment_storage),
+) -> Response:
+    try:
+        with audited_impersonated_read(db, context, action="IMPERSONATION_ATTACHMENT_PREVIEWED",
+                                      entity_type="activity_attachment", entity_id=attachment_id) as viewer:
+            if viewer.account_type != AccountType.TEACHER:
+                raise ImpersonationError(403, "Permission denied.")
+            authorized_dashboard_revision(db, viewer, club_id, activity_id, revision_id)
+            attachment = load_activity_attachment(db, storage, viewer, club_id, activity_id, revision_id,
+                                                  attachment_id, for_preview=True)
+    except ImpersonationError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+    return attachment_preview_response(attachment, page, thumbnail)

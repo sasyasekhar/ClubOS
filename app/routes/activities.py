@@ -421,6 +421,13 @@ def preview_activity_attachment(
                                                   for_preview=True)
         finally:
             db.rollback()
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_DOWNLOAD_HEADERS) from exc
+    return attachment_preview_response(attachment, page, thumbnail)
+
+
+def attachment_preview_response(attachment: AttachmentDownload, page: int, thumbnail: bool) -> Response:
+    try:
         validated = validate_attachment(attachment.file_name, attachment.file_type, attachment.content)
         content, media_type, extra = attachment.content, validated.file_type, {}
         if media_type == "application/pdf":

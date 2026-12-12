@@ -86,7 +86,7 @@ def _student(viewer, school):
 
 
 def _teacher(viewer, school):
-    yield _event("teacher_invitation", Membership.id, Membership.created_at, "/app/invitations", priority=0
+    yield _event("teacher_invitation", Membership.id, Membership.created_at, "/app/clubs?view=invitations", priority=0
                  ).select_from(Membership).join(Club, Club.id == Membership.club_id).join(AcademicYear, AcademicYear.id == Club.academic_year_id).where(
         Club.school_id == school, Membership.account_id == viewer.id, Membership.role == ClubRole.TEACHER_REP,
         Membership.status == MembershipStatus.PENDING, AcademicYear.status == AcademicYearStatus.ACTIVE,

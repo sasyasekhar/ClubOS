@@ -15,7 +15,7 @@ from app.models.activity_attachment import ActivityAttachment
 from app.models.activity_revision import ActivityRevision
 from app.models.club import Club
 from app.models.club_membership import ClubMembership
-from app.models.enums import AccountType, ClubRole, MembershipStatus
+from app.models.enums import AccountType, ActivityRevisionStatus, ClubRole, MembershipStatus
 from app.schemas.activity import ActivityAttachmentResponse
 from app.services.academic_year_write_guard import require_completion_window_open
 from app.services.activity_drafts import ActivityError

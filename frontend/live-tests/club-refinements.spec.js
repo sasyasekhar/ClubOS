@@ -103,6 +103,15 @@ test("combined editor retains unsaved fields and announces a compact confirmed s
   const noticeBounds=await notice.boundingBox();
   const descriptionBounds=await page.locator(".club-description").boundingBox();
   expect(noticeBounds.y+noticeBounds.height).toBeLessThanOrEqual(descriptionBounds.y);
+  for (const width of [390,1280]) {
+    await page.setViewportSize({width,height:844});
+    const titleGroup=page.locator(".club-title-group");
+    const titleBounds=await titleGroup.locator(".contextual-heading").boundingBox();
+    const feedbackBounds=await notice.locator(".success-feedback-contents").boundingBox();
+    expect(feedbackBounds.x).toBeCloseTo(titleBounds.x,0);
+    expect(feedbackBounds.y-titleBounds.y-titleBounds.height).toBeCloseTo(12,0);
+  }
+  await page.setViewportSize({width:390,height:844});
   await preview(page,browserName,"club-save-feedback");
   await expect(notice).toHaveCount(0,{timeout:5000});
   await page.reload();
@@ -110,41 +119,98 @@ test("combined editor retains unsaved fields and announces a compact confirmed s
   await expect(page.locator(".club-information .club-identity-icon")).toHaveAttribute("data-colour","gold");
 });
 
-test("teacher support validates inline, rechecks eligibility and submits assistance without a stale teacher", async ({page,browserName})=>{
-  const data=fixture(browserName);
-  await login(page,data);
+for (const width of [1440, 390]) {
+  test(`teacher support discloses one validated teacher picker at ${width}px`, async ({page,browserName})=>{
+    const data=fixture(browserName);
+    await page.setViewportSize({width,height:900});
+    await login(page,data);
+    await page.goto("/app/clubs?view=register");
+    const form=page.getByRole("form",{name:"Club request"});
+    const mode=form.getByLabel("Teacher support");
+    const teacher=form.locator('[role="combobox"]');
+    const submit=form.getByRole("button",{name:"Request club"});
+    const confirm=page.getByRole("dialog",{name:"Confirm action"});
+    await expect(teacher).toBeHidden();
+    await expect(mode).toHaveValue("");
+    await form.getByLabel("Club name",{exact:true}).fill("Campus Photo Club "+width);
+    await form.getByLabel("Club category").fill("Photography");
+    await submit.click();
+    await expect(form.getByText("Choose how you want to find a teacher.")).toBeVisible();
+    await expect(mode).toBeFocused();
+    await mode.selectOption("choose");
+    await expect(teacher).toBeVisible();
+    await submit.click();
+    await expect(form.getByText("Please choose a teacher from your school.")).toBeVisible();
+    await expect(teacher).toBeFocused();
+    await expect(teacher).toHaveAttribute("aria-expanded","true");
+    await expect(form.getByRole("option").filter({hasText:"Morgan Reyes"})).toHaveText("Morgan Reyes");
+    await expect(teacher).toHaveValue("");
+    await preview(page,browserName,"teacher-picker-"+width);
+    await teacher.fill("unmatched");
+    await expect(form.getByText("No teachers found.")).toBeVisible();
+    await teacher.fill("Morgan");
+    await expect(form.getByRole("option",{name:"Morgan Reyes",exact:true})).toBeVisible();
+    await teacher.press("ArrowDown");
+    await teacher.press("Enter");
+    await expect(teacher).toHaveValue("Morgan Reyes");
+    await expect(teacher).toHaveAttribute("aria-expanded","false");
+    await teacher.click();
+    await expect(teacher).toHaveAttribute("aria-expanded","true");
+    await teacher.press("Escape");
+    await expect(teacher).toHaveAttribute("aria-expanded","false");
+
+    const requestTeacher=width===390;
+    if (requestTeacher) {
+      await mode.selectOption("request");
+      await expect(teacher).toBeHidden();
+      await mode.selectOption("choose");
+      await expect(teacher).toHaveValue("");
+      await mode.selectOption("request");
+    }
+    await expect(form.getByLabel("Club name",{exact:true})).toHaveValue("Campus Photo Club "+width);
+    await submit.click();
+    const sent=page.waitForRequest(request=>new URL(request.url()).pathname==="/clubs" && request.method()==="POST");
+    await confirm.getByRole("button",{name:"Request club"}).click();
+    const body=(await sent).postDataJSON();
+    expect(body.request_teacher).toBe(requestTeacher);
+    if (requestTeacher) expect(body.teacher_account_id).toBeNull();
+    else expect(body.teacher_account_id).toMatch(/^[0-9a-f-]{36}$/);
+    await expect(page.getByText("Club request submitted.")).toBeVisible();
+  });
+}
+
+test("teacher discovery paginates and ignores stale results", async ({page,browserName})=>{
+  await login(page,fixture(browserName));
   await page.goto("/app/clubs?view=register");
   const form=page.getByRole("form",{name:"Club request"});
-  const mode=form.getByLabel("Teacher support");
-  const teacher=form.getByLabel("Teacher",{exact:true});
-  await form.getByLabel("Club name",{exact:true}).fill("Campus Photo Club");
-  await form.getByLabel("Club category").fill("Photography");
-  const submit=form.getByRole("button",{name:"Request club"});
-  await expect(teacher.locator("option").nth(1)).toContainText("Morgan Reyes");
-  await expect(teacher).toHaveValue("");
-  await submit.click();
-  await expect(form.getByText("Choose a teacher, or request help from your School Admin.")).toBeVisible();
-  await expect(teacher).toBeFocused();
-  await mode.selectOption("");
-  const teacherId=await teacher.locator("option").nth(1).getAttribute("value");
-  await teacher.selectOption(teacherId);
-  await expect(mode).toHaveValue("choose");
-  await expect(teacher).not.toHaveAttribute("aria-invalid");
-  await mode.selectOption("request");
-  await expect(teacher).toBeHidden();
-  await mode.selectOption("choose");
-  await expect(teacher).toHaveValue(teacherId);
-
-  await page.route("**/workspace/teacher-options?teacher_id=*",route=>route.fulfill({json:{items:[],next_cursor:null}}));
-  await mode.selectOption("request");
-  await mode.selectOption("choose");
-  await expect(teacher.locator("option")).toHaveCount(1);
-  await expect(teacher).toHaveValue("");
-  await mode.selectOption("request");
-  await submit.click();
-  const confirm=page.getByRole("dialog",{name:"Confirm action"});
-  const sent=page.waitForRequest(request=>new URL(request.url()).pathname==="/clubs" && request.method()==="POST");
-  await confirm.getByRole("button",{name:"Request club"}).click();
-  expect((await sent).postDataJSON()).toMatchObject({teacher_account_id:null,request_teacher:true});
-  await expect(page.getByText("Club request submitted.")).toBeVisible();
+  const teacher=form.getByRole("combobox",{name:"Teacher",exact:true});
+  let release, announce;
+  const stale=new Promise(resolve=>{ release=resolve; });
+  const started=new Promise(resolve=>{ announce=resolve; });
+  await page.route("**/workspace/teacher-options?*", async route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if (params.get("q")==="Old") {
+      announce();
+      await stale;
+      return route.fulfill({json:{items:[{id:"old",full_name:"Old result"}],next_cursor:null}});
+    }
+    const next=params.has("after");
+    await route.fulfill({json:{
+      items:[next ? {id:"two",full_name:"Second teacher"} : {id:"one",full_name:"First teacher"}],
+      next_cursor:next ? null : "page-two",
+    }});
+  });
+  await form.getByLabel("Teacher support").selectOption("choose");
+  await teacher.fill("Old");
+  await started;
+  await teacher.fill("New");
+  await expect(form.getByRole("option",{name:"First teacher"})).toBeVisible();
+  const staleResponse=page.waitForResponse(response=>new URL(response.url()).searchParams.get("q")==="Old");
+  release();
+  await staleResponse;
+  await form.getByRole("button",{name:"More teachers"}).click();
+  await expect(form.getByRole("option",{name:"Second teacher"})).toBeVisible();
+  await expect(form.getByRole("option",{name:"Old result"})).toHaveCount(0);
+  await teacher.press("Enter");
+  await expect(teacher).toHaveValue("Second teacher");
 });

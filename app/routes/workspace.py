@@ -1,4 +1,5 @@
 """Small discovery reads for existing school-scoped workflows."""
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -17,7 +18,10 @@ from app.models.academic_year_final_export import AcademicYearFinalExport
 from app.services.academic_year_write_guard import expired_completion_window
 from app.services.representative_applications import _selected_applicant_query
 from app.services.closure_alerts import eligible_active_teacher_exists
-from app.services.dashboard import get_dashboard_club
+from app.schemas.dashboard import TeacherHistoryCursor, TeacherWork
+from app.schemas.teacher_invitation import TeacherInvitationPage
+from app.services.teacher_invitation import list_teacher_invitations
+from app.services.dashboard import get_dashboard_club, get_teacher_work
 from app.services.activity_drafts import ActivityError
 from app.services.teacher_replacement import available_invitation_action
 from app.models.school import School
@@ -273,3 +277,34 @@ def workspace_club_drafts(club_id: UUID, response: Response, after: str | None =
         return club_drafts(db, viewer, club_id, after, limit)
     except ActivityError as exc:
         raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+
+
+def teacher_history_cursor(reviewed_at: datetime | None = None, review_id: UUID | None = None):
+    if reviewed_at is None and review_id is None:
+        return None
+    if reviewed_at is None or reviewed_at.tzinfo is None or review_id is None:
+        raise HTTPException(422, "Both history cursor fields are required.")
+    return TeacherHistoryCursor(reviewed_at=reviewed_at, review_id=review_id)
+
+
+@router.get("/teacher-activities")
+def teacher_activities(
+    response: Response, pending_after: UUID | None = None,
+    history_after: TeacherHistoryCursor | None = Depends(teacher_history_cursor),
+    viewer: Account = Depends(require_roles(AccountType.TEACHER)), db: Session = Depends(get_db),
+) -> TeacherWork:
+    response.headers.update(PRIVATE_HEADERS)
+    try:
+        return get_teacher_work(db, viewer, pending_after, history_after)
+    except ActivityError as exc:
+        raise HTTPException(exc.status_code, exc.detail, headers=PRIVATE_HEADERS) from exc
+
+
+@router.get("/teacher-invitations")
+def teacher_invitations(
+    response: Response, after: UUID | None = None, limit: int = Query(default=10, ge=1, le=25),
+    viewer: Account = Depends(require_roles(AccountType.TEACHER)), db: Session = Depends(get_db),
+) -> TeacherInvitationPage:
+    response.headers.update(PRIVATE_HEADERS)
+    rows = list_teacher_invitations(db, viewer, after=after, limit=limit + 1, details=True)
+    return TeacherInvitationPage(items=rows[:limit], next_cursor=rows[limit - 1]["membership_id"] if len(rows) > limit else None)

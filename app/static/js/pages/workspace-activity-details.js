@@ -1,5 +1,5 @@
 import { button, element, message, request } from "../core/workspace-ui.js";
-import { applyStatusStyle, clubSymbol, dateLabel } from "../components/workspace-cards.js";
+import { applyStatusStyle, clubSymbol, dateLabel, icon } from "../components/workspace-cards.js";
 import { activityAttachments } from "../components/activity-attachments.js";
 import { dialogLoading, workspaceDialog } from "../components/workspace-dialog.js";
 
@@ -52,24 +52,57 @@ export function publicationDialog(trigger, row, representative = false, actions)
         content.append(status);
       }
       content.append(element("p","The previously approved version remains published.","record-meta"));
-      const toggle=element("details",null,"disclosure");
-      toggle.append(element("summary","Currently published version"));
-      content.append(toggle);
-      toggle.addEventListener("toggle",async ()=>{
-        if (!toggle.open) return;
-        const status=dialogLoading(toggle);
-        try {
-          const publicationUrl=revisionURL({...row,revision_id:row.current_publication_id});
-          const current=await request(publicationUrl+"/publication");
-          if (signal.aborted) return;
-          status.remove();
-          toggle.append(element("h3",current.title));
-          activityDetails(toggle,current,publicationUrl,signal,publicationUrl+"/publication");
-        } catch {
-          status.textContent="The current publication could not be loaded.";
-        }
-      },{once:true});
+      publishedVersion(content,row,signal);
     }
     actions?.(content,signal,closer);
   });
+}
+
+export function publishedVersion(parent,row,signal,prefix="") {
+  const accordion=element("div",null,"published-version");
+  const panel=element("div",null,"published-version-panel");
+  panel.id="published-version-"+row.current_publication_id;
+  panel.inert=true;
+  panel.setAttribute("aria-hidden","true");
+  const body=element("div",null,"published-version-body");
+  const detail=element("div",null,"published-version-detail");
+  body.append(detail);
+  panel.append(body);
+  let loading=false, loaded=false;
+  const toggle=button("",async ()=>{
+    const open=toggle.getAttribute("aria-expanded")!=="true";
+    toggle.setAttribute("aria-expanded",String(open));
+    panel.inert=!open;
+    panel.setAttribute("aria-hidden",String(!open));
+    if (!open || loading || loaded) return;
+    loading=true;
+    detail.replaceChildren();
+    const status=dialogLoading(detail);
+    try {
+      const publicationUrl=prefix+revisionURL({...row,revision_id:row.current_publication_id});
+      const detailsUrl=publicationUrl+(prefix ? "" : "/publication");
+      const current=await request(detailsUrl);
+      if (!current.is_published && prefix) throw new Error("Publication changed");
+      if (signal.aborted) return;
+      status.remove();
+      detail.append(element("h3",current.title));
+      activityDetails(detail,current,publicationUrl,signal,detailsUrl);
+      loaded=true;
+    } catch {
+      status.textContent="The current publication could not be loaded. Reopen to try again.";
+    } finally { loading=false; }
+  },"published-version-toggle");
+  toggle.setAttribute("aria-expanded","false");
+  toggle.setAttribute("aria-controls",panel.id);
+  const title=element("strong","Currently published version");
+  title.id=panel.id+"-title";
+  const help=element("span","See what other students can view.");
+  help.id=panel.id+"-help";
+  toggle.setAttribute("aria-labelledby",title.id);
+  toggle.setAttribute("aria-describedby",help.id);
+  const copy=element("span",null,"published-version-copy");
+  copy.append(title,help);
+  toggle.append(icon("eye"),copy,icon("chevron"));
+  accordion.append(toggle,panel);
+  parent.append(accordion);
 }
